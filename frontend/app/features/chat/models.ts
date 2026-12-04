@@ -202,3 +202,23 @@ export interface OperationResponse {
   /** 操作完成后是否需要重新登录。 */
   requires_relogin?: boolean;
 }
+
+/** 聊天内手动触发对话框展示的已启用自动化规则。 */
+export interface ManualTriggerRule {
+  /** 规则稳定标识，提交给人工触发接口。 */
+  id: number;
+  /** 规则名称，用于操作者在对话框中选择。 */
+  name: string;
+  /** 触发类型；只有 order_paid 与 buyer_reviewed 会进入人工触发列表。 */
+  trigger_type: 'order_paid' | 'buyer_reviewed';
+}
+
+/** 人工触发自动化规则的 feature UI 结果模型。 */
+export interface ManualRuleRunResult {
+  /** 后端是否完成本次人工触发执行流程。 */
+  success: boolean;
+  /** 本次人工触发实际发送的卡密或消息条数。 */
+  sent: number;
+  /** 后端返回的结果说明；成功时用于“已发送 N 条”提示。 */
+  message: string;
+}

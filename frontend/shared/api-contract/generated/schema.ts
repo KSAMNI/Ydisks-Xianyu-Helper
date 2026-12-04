@@ -580,6 +580,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/automation-runs/manual": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * postApiV1AutomationRunsManual
+         * @description 在聊天内对指定订单人工执行一条付款发货或评价赠品规则；绕过账号自动发货开关与评价时间窗，但仍校验账号状态、规则启用与订单归属。
+         */
+        post: operations["postApiV1AutomationRunsManual"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/automation-runs/{run_id}/resolve": {
         parameters: {
             query?: never;
@@ -2549,6 +2569,19 @@ export interface components {
             };
         };
         AutomationRulesResponse: components["schemas"]["AutomationRuleListResponse"] | components["schemas"]["AutomationRulePageResponse"];
+        AutomationManualRuleRunRequest: {
+            /** @description 操作者选择的已启用自动化规则标识。 */
+            rule_id: number;
+            /** @description 操作者填写的订单号；后端复核订单与规则是否属于同一账号。 */
+            order_id: string;
+        };
+        AutomationManualRuleRunResponse: {
+            success: boolean;
+            /** @description 本次人工触发实际发送的卡密或消息条数。 */
+            sent: number;
+            /** @description 面向操作者的结果说明，不包含卡密正文或账号凭证。 */
+            message: string;
+        };
         /** @description 账号默认回复配置；图片字段缺省保留已有来源，显式空串清除，URL 与本地路径不能同时非空。 */
         DefaultReplyMutationRequest: {
             enabled?: boolean;
@@ -7050,6 +7083,84 @@ export interface operations {
             };
             /** @description 统一错误响应 */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    postApiV1AutomationRunsManual: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AutomationManualRuleRunRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutomationManualRuleRunResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

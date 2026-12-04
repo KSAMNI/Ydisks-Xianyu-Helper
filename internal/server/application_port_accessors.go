@@ -83,6 +83,11 @@ func (server *Server) automationRulesApplication() AutomationRulesPort {
 	return server.applicationServiceSet().automationRules
 }
 
+// automationManualRunApplication 返回聊天内人工触发自动化规则用例。
+func (server *Server) automationManualRunApplication() AutomationManualRunPort {
+	return server.applicationServiceSet().automationManualRun
+}
+
 // deliveryTemplatesApplication 返回发货模板管理用例。
 func (server *Server) deliveryTemplatesApplication() DeliveryTemplatesPort {
 	return server.applicationServiceSet().deliveryTemplates

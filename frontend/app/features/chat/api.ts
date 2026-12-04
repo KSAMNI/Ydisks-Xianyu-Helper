@@ -1,14 +1,17 @@
 import {
-AccountDetail,
-ChatBuyerNote,
-ChatItem,
-ChatItemPage,
-ChatMessage,
-ChatQuickReply,
-ChatSession,
-OperationResponse
+  AccountDetail,
+  ChatBuyerNote,
+  ChatItem,
+  ChatItemPage,
+  ChatMessage,
+  ChatQuickReply,
+  ChatSession,
+  ManualRuleRunResult,
+  ManualTriggerRule,
+  OperationResponse
 } from './models';
 import { contractClient, contractMultipartBody, runContractRequest } from '../../../shared/api-contract/client';
+import { collectionFrom } from '../../../shared/http/contract';
 import { type RequestControlOptions } from '../../../shared/http/client';
 import { ApiError } from '../../../shared/http/client';
 import { getBlob } from '../../../shared/http/client';
@@ -293,4 +296,49 @@ export const getChatKeywordReplies = async (accountId: string, options?: Request
     templates.push({ id: String(row.id), keyword: (row.expressions && row.expressions[0]) || row.keyword || '', content });
   }
   return templates;
+};
+
+/**
+ * getManualTriggerRules 读取当前账号已启用的可人工触发规则。
+ * 只保留 order_paid 与 buyer_reviewed 两类触发类型，顺序与后端返回一致。
+ */
+export const getManualTriggerRules = async (accountId: string, options?: RequestControlOptions): Promise<ManualTriggerRule[]> => {
+  // response 是自动化规则分页响应；历史响应可能直接返回数组，由 collectionFrom 统一兼容。
+  const response = await runContractRequest(/* signal 是本次人工触发规则查询请求的超时与取消控制信号。 */ signal => contractClient.GET('/api/v1/automation-rules', {
+    params: { query: { cookie_id: accountId, enabled: true, page: 1, page_size: 100 } },
+    signal,
+  }), options) as unknown;
+  // rows 是兼容 data、rules、items 包裹后的规则候选集合。
+  const rows = collectionFrom<Record<string, unknown>>(response, ['data', 'rules', 'items']);
+  // rules 保存归一化后的人工触发候选规则，顺序与后端返回一致。
+  const rules: ManualTriggerRule[] = [];
+  for (const /* row 是当前待归一化的规则传输对象。 */ row of rows) {
+    // triggerType 是规则触发类型，只有付款发货与评价赠品开放人工入口。
+    const triggerType = typeof row.trigger_type === 'string' ? row.trigger_type : '';
+    if (triggerType !== 'order_paid' && triggerType !== 'buyer_reviewed') continue;
+    if (row.enabled !== true) continue;
+    // ruleID 是规则数值主键，非正数表示响应缺少可靠标识，必须丢弃。
+    const ruleID = Number(row.id);
+    if (!Number.isFinite(ruleID) || ruleID <= 0) continue;
+    // ruleName 是规则展示名，缺失时用主键兜底以便操作者仍能区分规则。
+    const ruleName = typeof row.name === 'string' && row.name.trim() ? row.name.trim() : `规则 ${ruleID}`;
+    rules.push({ id: ruleID, name: ruleName, trigger_type: triggerType });
+  }
+  return rules;
+};
+
+/**
+ * runAutomationRuleManually 在聊天内对指定订单人工执行一条已启用规则。
+ * 后端仍会复核规则归属、订单归属、账号状态与重复运行，前端只负责提交操作者选择。
+ */
+export const runAutomationRuleManually = async (
+  input: { /** ruleId 是操作者选择的规则主键。 */ ruleId: number; /** orderId 是操作者填写的订单号。 */ orderId: string },
+  options?: RequestControlOptions,
+): Promise<ManualRuleRunResult> => {
+  // response 是人工触发接口返回的具名响应 DTO。
+  const response = await runContractRequest(/* signal 是本次人工触发请求的超时与取消控制信号。 */ signal => contractClient.POST('/api/v1/automation-runs/manual', {
+    body: { rule_id: input.ruleId, order_id: input.orderId },
+    signal,
+  }), options);
+  return { success: response.success, sent: response.sent, message: response.message };
 };

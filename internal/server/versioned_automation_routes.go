@@ -23,6 +23,7 @@ func (s *Server) mountVersionedAutomationRoutes(r chi.Router) {
 		r.Get("/api/v1/automation-issues", s.listAutomationIssues)
 		r.Get("/api/v1/automation-audit-events", s.listAutomationAuditEvents)
 		r.Post("/api/v1/automation-runs/{run_id}/resolve", s.resolveAutomationRun)
+		r.Post("/api/v1/automation-runs/manual", s.runAutomationRuleManually)
 		r.Post("/api/v1/automation-pending-tasks/{task_id}/resolve", s.resolveDeferredAutomationTask)
 	})
 }

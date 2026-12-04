@@ -312,6 +312,12 @@ type AutomationRulesPort interface {
 	Delete(context.Context, int64, int64) error
 }
 
+// AutomationManualRunPort 定义聊天内人工触发自动化规则用例能力。
+type AutomationManualRunPort interface {
+	// Run 在完成输入校验后对指定订单执行一条人工触发规则，返回实际发送数量。
+	Run(ctx context.Context, userID, ruleID int64, orderID string) (int, error)
+}
+
 // DeliveryTemplatesPort 定义发货模板管理 HTTP transport 所需的最小用例能力。
 type DeliveryTemplatesPort interface {
 	List(context.Context, int64) ([]deliveryapp.Template, error)
@@ -517,6 +523,8 @@ type ApplicationPorts struct {
 	automationAudit AutomationAuditPort
 	// automationRules 是自动化规则用例。
 	automationRules AutomationRulesPort
+	// automationManualRun 是聊天内人工触发自动化规则用例。
+	automationManualRun AutomationManualRunPort
 	// deliveryTemplates 是发货模板管理用例。
 	deliveryTemplates DeliveryTemplatesPort
 	// cards 是卡券库存用例。
@@ -579,8 +587,10 @@ type ApplicationPortsInput struct {
 	AutomationIssues            AutomationIssuesPort
 	AutomationAudit             AutomationAuditPort
 	AutomationRules             AutomationRulesPort
-	DeliveryTemplates           DeliveryTemplatesPort
-	Cards                       CardsPort
+	// AutomationManualRun 是聊天内人工触发自动化规则用例。
+	AutomationManualRun AutomationManualRunPort
+	DeliveryTemplates   DeliveryTemplatesPort
+	Cards               CardsPort
 	// ImageLibrary 是资源中心图片用例。
 	ImageLibrary ImageLibraryPort
 	// RuntimeLogs 是管理员运行日志查询用例。
@@ -611,7 +621,8 @@ func NewApplicationPorts(input ApplicationPortsInput) *ApplicationPorts {
 		uncertainNotifications: input.UncertainNotifications, notificationChannels: input.NotificationChannels,
 		analytics: input.Analytics, automationIssues: input.AutomationIssues, automationAudit: input.AutomationAudit, automationRules: input.AutomationRules,
 		cards: input.Cards, deliveryTemplates: input.DeliveryTemplates, apiRequestTester: input.APIRequestTester, publishAutomationRules: input.PublishAutomationRules, defaultReplies: input.DefaultReplies, itemGreetings: input.ItemGreetings, library: input.Library,
-		keywords: input.Keywords, imageLibrary: input.ImageLibrary, settings: input.Settings, admin: input.Admin, runtimeLogs: input.RuntimeLogs,
+		automationManualRun: input.AutomationManualRun,
+		keywords:            input.Keywords, imageLibrary: input.ImageLibrary, settings: input.Settings, admin: input.Admin, runtimeLogs: input.RuntimeLogs,
 	}
 }
 
@@ -639,6 +650,7 @@ func (ports *ApplicationPorts) validate() error {
 		{"account_tasks", ports.accountTasks}, {"chat", ports.chat}, {"uncertain_notifications", ports.uncertainNotifications},
 		{"notification_channels", ports.notificationChannels}, {"analytics", ports.analytics}, {"automation_issues", ports.automationIssues}, {"automation_audit", ports.automationAudit},
 		{"automation_rules", ports.automationRules}, {"cards", ports.cards}, {"publish_automation_rules", ports.publishAutomationRules},
+		{"automation_manual_run", ports.automationManualRun},
 		{"default_replies", ports.defaultReplies}, {"item_greetings", ports.itemGreetings}, {"library", ports.library}, {"keywords", ports.keywords}, {"settings", ports.settings}, {"admin", ports.admin},
 		{"image_library", ports.imageLibrary}, {"runtime_logs", ports.runtimeLogs},
 	}

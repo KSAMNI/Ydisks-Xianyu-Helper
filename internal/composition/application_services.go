@@ -121,6 +121,8 @@ type Services struct {
 	automationAudit *automationapp.AuditService
 	// automationRules 是自动化规则校验、分页和持久化应用服务。
 	automationRules *automationapp.RuleService
+	// automationManualRun 是聊天内人工触发自动化规则应用服务。
+	automationManualRun *automationapp.ManualRunService
 	// deliveryTemplates 是发货模板 CRUD 应用服务。
 	deliveryTemplates *deliveryapp.Service
 	// cards 是卡券 CRUD、输入校验和所有权编排应用服务。
@@ -348,8 +350,10 @@ type TransportPorts struct {
 	AutomationIssues            *automationapp.IssueService
 	AutomationAudit             *automationapp.AuditService
 	AutomationRules             *automationapp.RuleService
-	DeliveryTemplates           *deliveryapp.Service
-	Cards                       *cardsapp.Service
+	// AutomationManualRun 是聊天内人工触发自动化规则应用服务。
+	AutomationManualRun *automationapp.ManualRunService
+	DeliveryTemplates   *deliveryapp.Service
+	Cards               *cardsapp.Service
 	// APICardTester 是卡券 API 测试请求应用端口。
 	APICardTester          cardsapp.APIRequestTester
 	PublishAutomationRules *automationapp.PublishRuleService
@@ -383,7 +387,8 @@ func (services *Services) TransportPorts() TransportPorts {
 		AccountSummaries: services.accountSummaries, AccountTasks: services.accountTasks, Chat: services.chat,
 		UncertainNotifications: services.uncertainNotifications, NotificationChannels: services.notificationChannels,
 		Analytics: services.analytics, AutomationIssues: services.automationIssues, AutomationAudit: services.automationAudit, AutomationRules: services.automationRules, DeliveryTemplates: services.deliveryTemplates,
-		Cards: services.cards, APICardTester: services.apiCardTester, PublishAutomationRules: services.publishAutomationRules, DefaultReplies: services.defaultReplies, ItemGreetings: services.itemGreetings, Library: services.library,
+		AutomationManualRun: services.automationManualRun,
+		Cards:               services.cards, APICardTester: services.apiCardTester, PublishAutomationRules: services.publishAutomationRules, DefaultReplies: services.defaultReplies, ItemGreetings: services.itemGreetings, Library: services.library,
 		Keywords: services.keywords, ImageLibrary: services.imageLibrary, Settings: services.settings, Admin: services.admin, RuntimeLogs: services.runtimeLogs,
 	}
 }
@@ -445,6 +450,7 @@ func New(dependencies Dependencies) (*Services, error) {
 		notificationChannels:   dependencies.TransportApplications.NotificationChannels,
 		analytics:              dependencies.TransportApplications.Analytics,
 		automationRules:        dependencies.TransportApplications.AutomationRules,
+		automationManualRun:    dependencies.TransportApplications.AutomationManualRun,
 		deliveryTemplates:      dependencies.TransportApplications.DeliveryTemplates,
 		cards:                  dependencies.TransportApplications.Cards,
 		apiCardTester:          dependencies.TransportApplications.APICardTester,

@@ -50,6 +50,52 @@ func TestExtractTaskFromWS_BuyerReviewedUsesBusinessKeyAcrossCopyVariants(t *tes
 	}
 }
 
+// TestExtractTaskFromWS_BuyerReviewedSellerRateVariant 验证平台 stage 11 的 SELLER_RATE_SELLER 变体同样被识别为买家评价，
+// 避免该变体被静默丢弃导致评价赠品不触发、buyer_reviewed_at 不落库。
+func TestExtractTaskFromWS_BuyerReviewedSellerRateVariant(t *testing.T) {
+	// raw 保存线上真实出现过的 stage 11 评价卡片：redReminder=交易成功，业务键为 SELLER_RATE_SELLER。
+	raw := mustMap(t, `{
+	  "1": {
+	    "2": "68785398580@goofish",
+	    "10": {
+	      "bizTag": "{\"taskName\":\"期待评价_卖家\"}",
+	      "detailNotice": "[我完成了评价]",
+	      "reminderContent": "[我完成了评价]",
+	      "redReminder": "交易成功",
+	      "senderUserId": "2217234292326",
+	      "reminderUrl": "fleamarket://message_chat?itemId=1088769504041&peerUserId=2217234292326&sid=68785398580",
+	      "extJson": "{\"updateKey\":\"68785398580:5127465711018019837:11:SELLER_RATE_SELLER:26\",\"contentType\":\"26\"}"
+	    }
+	  }
+	}`)
+	// task 保存该变体解析出的自动化任务。
+	task := ExtractTaskFromWS("acc1", "cookie", raw)
+	if task == nil || task.TriggerType != TriggerBuyerReviewed || task.OrderID != "5127465711018019837" || task.ChatID != "68785398580" {
+		t.Fatalf("stage 11 评价卡片应解析为买家评价事件: %+v", task)
+	}
+}
+
+// TestExtractTaskFromWS_BuyerReviewedIgnoresBuyerCopyVariant 验证买家侧副本 SELLER_RATE_BUYER 不会被当成卖家评价。
+func TestExtractTaskFromWS_BuyerReviewedIgnoresBuyerCopyVariant(t *testing.T) {
+	// raw 保存买家侧副本卡片：跳转链接声明 role=buyer，业务键为 SELLER_RATE_BUYER。
+	raw := mustMap(t, `{
+	  "1": {
+	    "2": "68785398580@goofish",
+	    "10": {
+	      "detailNotice": "[我完成了评价]",
+	      "reminderContent": "[我完成了评价]",
+	      "senderUserId": "2217234292326",
+	      "reminderUrl": "fleamarket://order_detail?id=5127465711018019837&role=buyer&itemId=1088769504041",
+	      "extJson": "{\"updateKey\":\"68785398580:5127465711018019837:11:SELLER_RATE_BUYER:26\",\"contentType\":\"26\"}"
+	    }
+	  }
+	}`)
+	// task 保存买家侧副本卡片的解析结果；买家侧副本不得进入卖家自动化。
+	if task := ExtractTaskFromWS("acc1", "cookie", raw); task != nil {
+		t.Fatalf("买家侧评价副本不得进入卖家自动化: %+v", task)
+	}
+}
+
 // TestExtractTaskFromWS_OrderCompleted 验证确认收货后的官方评价提醒会推进本地订单完成事实，而不是被当作买家评价赠品事件。
 func TestExtractTaskFromWS_OrderCompleted(t *testing.T) {
 	// raw 保存带订单跳转链接和 contentType=25 的卖家侧确认收货系统卡片。

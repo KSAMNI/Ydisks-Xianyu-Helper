@@ -159,6 +159,8 @@ func BuildRuntime(options RuntimeOptions, infrastructure RuntimeInfrastructure) 
 	transportApplications, transportErr := adapter.NewTransportApplicationServices(adapter.TransportApplicationServiceOptions{
 		AutomationDependencies: automationDependencies, MiscDependencies: miscDependencies, AdminSettingsDependencies: adminSettingsDependencies,
 		AdminRuntime: runtimeBundle.Manager, AccountTaskRunner: adapter.NewAccountTaskRunner(runtimeBundle.Automation), ChannelSender: runtimeBundle.Notifier, ModelClient: adapter.NewAIModelClient(), OutboundPolicy: netguard.DefaultPolicy(),
+		// ManualRuleCenter 让聊天内人工触发规则复用进程内唯一的自动化中心。
+		ManualRuleCenter: runtimeBundle.Automation,
 		RuntimeLogSource: adapter.NewRuntimeLogSource(logging.CurrentRuntimeBuffer()),
 	})
 	if transportErr != nil {

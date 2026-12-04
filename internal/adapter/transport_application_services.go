@@ -16,6 +16,7 @@ import (
 	logsapp "xianyu-go/internal/application/logs"
 	notificationsapp "xianyu-go/internal/application/notifications"
 	settingsapp "xianyu-go/internal/application/settings"
+	"xianyu-go/internal/automation"
 )
 
 // TransportApplicationServiceOptions 收集由进程组合根提供的 transport-facing 应用服务构造输入。
@@ -30,6 +31,8 @@ type TransportApplicationServiceOptions struct {
 	AdminRuntime adminapp.Runtime
 	// AccountTaskRunner 执行用户手动触发的账号自动化任务。
 	AccountTaskRunner automationapp.Runner
+	// ManualRuleCenter 提供聊天内人工触发自动化规则所需的执行中心；为空时人工触发接口返回未初始化错误。
+	ManualRuleCenter *automation.Center
 	// ChannelSender 向指定通知渠道发送测试消息；为空时仅允许渠道 CRUD。
 	ChannelSender notificationsapp.ChannelSender
 	// ModelClient 读取远端 AI 模型目录，不得记录 API 密钥。
@@ -61,6 +64,8 @@ type TransportApplicationServices struct {
 	AutomationAudit *automationapp.AuditService
 	// AutomationRules 提供自动化规则校验、分页和持久化用例。
 	AutomationRules *automationapp.RuleService
+	// AutomationManualRun 提供聊天内人工触发自动化规则的校验与执行用例。
+	AutomationManualRun *automationapp.ManualRunService
 	// DeliveryTemplates 提供发货模板 CRUD 用例。
 	DeliveryTemplates *deliveryapp.Service
 	// Cards 提供卡券库存 CRUD 用例。
@@ -114,6 +119,7 @@ func NewTransportApplicationServices(options TransportApplicationServiceOptions)
 		AutomationIssues:       automationapp.NewIssueService(automationRepository),
 		AutomationAudit:        automationapp.NewAuditService(automationRepository),
 		AutomationRules:        automationapp.NewRuleService(automationRepository, automationRepository),
+		AutomationManualRun:    automationapp.NewManualRunService(options.AutomationDependencies.NewAutomationManualRunRepository(options.ManualRuleCenter)),
 		DeliveryTemplates:      deliveryapp.NewService(options.AutomationDependencies.NewDeliveryTemplateRepository()),
 		Cards:                  cardsapp.NewService(options.MiscDependencies.NewCardsRepository()),
 		APICardTester:          options.MiscDependencies.NewAPICardTester(slog.Default()),
@@ -136,7 +142,7 @@ func (services *TransportApplicationServices) Validate() error {
 	if services == nil {
 		return fmt.Errorf("transport 应用服务集合不能为空")
 	}
-	if services.Settings == nil || services.Admin == nil || services.AccountTasks == nil || services.UncertainNotifications == nil || services.NotificationChannels == nil || services.Analytics == nil || services.AutomationIssues == nil || services.AutomationAudit == nil || services.AutomationRules == nil || services.DeliveryTemplates == nil || services.Cards == nil || services.APICardTester == nil || services.PublishAutomationRules == nil || services.DefaultReplies == nil || services.ItemGreetings == nil || services.ImageLibrary == nil || services.Keywords == nil || services.RuntimeLogs == nil {
+	if services.Settings == nil || services.Admin == nil || services.AccountTasks == nil || services.UncertainNotifications == nil || services.NotificationChannels == nil || services.Analytics == nil || services.AutomationIssues == nil || services.AutomationAudit == nil || services.AutomationRules == nil || services.AutomationManualRun == nil || services.DeliveryTemplates == nil || services.Cards == nil || services.APICardTester == nil || services.PublishAutomationRules == nil || services.DefaultReplies == nil || services.ItemGreetings == nil || services.ImageLibrary == nil || services.Keywords == nil || services.RuntimeLogs == nil {
 		return fmt.Errorf("transport 应用服务集合存在未装配服务")
 	}
 	return nil

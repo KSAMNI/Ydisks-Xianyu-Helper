@@ -3,6 +3,7 @@ package adapter
 import (
 	"errors"
 
+	"xianyu-go/internal/automation"
 	"xianyu-go/internal/db"
 )
 
@@ -75,4 +76,12 @@ func (d *AutomationDependencies) NewKeywordRepository() *KeywordRepository {
 		return nil
 	}
 	return NewKeywordRepository(d.store)
+}
+
+// NewAutomationManualRunRepository 创建聊天内人工触发自动化规则的适配器，自动化中心由组合根显式注入。
+func (d *AutomationDependencies) NewAutomationManualRunRepository(center *automation.Center) *AutomationManualRunRepository {
+	if d == nil {
+		return nil
+	}
+	return NewAutomationManualRunRepository(d.store, center)
 }

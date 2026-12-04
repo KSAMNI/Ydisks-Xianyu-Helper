@@ -585,14 +585,19 @@ func isBuyerReviewedEvent(f rawFields) bool {
 	if f.orderRole == "buyer" {
 		return false
 	}
-	// 闲鱼评价样本：
-	//   redReminder=有新交易评价
-	//   reminderContent=[我完成了评价]
-	//   updateKey=chat_id:order_id:10:BUYER_RATE_SELLER:26
-	// 仅“服务评价邀请”不含 BUYER_RATE_SELLER，不能误触发赠品。
-	// BUYER_RATE_SELLER 是交易评价的稳定业务标识。展示文案会因客户端版本、
-	// 同一买家重复购买等场景变化，不能再把两段中文文案同时存在作为必要条件。
-	return strings.Contains(strings.ToUpper(f.updateKey), "BUYER_RATE_SELLER")
+	// upperKey 是统一大写后的评价业务键，避免平台大小写差异漏判。
+	upperKey := strings.ToUpper(f.updateKey)
+	// 买家侧副本使用 SELLER_RATE_BUYER，必须先排除，避免把买家收到的卡片当成卖家评价。
+	if strings.Contains(upperKey, "SELLER_RATE_BUYER") {
+		return false
+	}
+	// 闲鱼评价样本（stage 10）：redReminder=有新交易评价，updateKey=chat_id:order_id:10:BUYER_RATE_SELLER:26。
+	// 同一“期待评价_卖家”卡片的另一变体（stage 11）：redReminder=交易成功，
+	// updateKey=chat_id:order_id:11:SELLER_RATE_SELLER:26，语义同样是买家已完成评价，必须一并识别，
+	// 否则这类评价会被静默丢弃，既不写 buyer_reviewed_at 也不触发赠品。
+	// 仅“服务评价邀请”不含上述业务键，不能误触发赠品。
+	// 展示文案会因客户端版本、同一买家重复购买等场景变化，不能再把两段中文文案同时存在作为必要条件。
+	return strings.Contains(upperKey, "BUYER_RATE_SELLER") || strings.Contains(upperKey, "SELLER_RATE_SELLER")
 }
 
 // extFields 封装ext字段列表业务协调。

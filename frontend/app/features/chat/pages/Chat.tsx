@@ -1,6 +1,6 @@
 import {
 AlertCircle,Check,CheckCheck,ImagePlus,Images,Loader2,MessageCircleMore,PackageSearch,PanelRightClose,PanelRightOpen,
-RefreshCw,Search,Send,Smile,UserRound,Wifi,WifiOff,X,
+RefreshCw,Search,Send,Smile,UserRound,Wifi,WifiOff,X,PlayCircle,
 } from 'lucide-react';
 import React from 'react';
 import Lightbox from 'yet-another-react-lightbox';
@@ -13,6 +13,7 @@ import ChatMetadataFeature from '../components/ChatMetadataFeature';
 import { ConversationListItem } from '../components/ConversationListItem';
 import { DeleteConversationDialog } from '../components/DeleteConversationDialog';
 import { ItemMessageCard } from '../components/ItemMessageCard';
+import ManualRuleTriggerDialog from '../components/ManualRuleTriggerDialog';
 import { useChat } from '../hooks';
 import type { ChatSession } from '../models';
 import { unreadBadgeClassName,unreadBadgeLabel } from '../state';
@@ -47,6 +48,8 @@ const Chat: React.FC = () => {
   const [itemPickerOpen, setItemPickerOpen] = React.useState(false);
 	// deleteTarget 保存等待用户确认清空的会话，空值表示确认框关闭。
 	const [deleteTarget, setDeleteTarget] = React.useState<ChatSession | null>(null);
+	// manualRuleOpen 控制聊天顶部“手动触发”对话框；关闭后由对话框 Hook 取消未完成请求。
+	const [manualRuleOpen, setManualRuleOpen] = React.useState(false);
 
   React.useEffect(/* 当前副作用在账号或会话变化时关闭旧上下文中的商品弹窗。 */ () => {
     setItemPickerOpen(false);
@@ -54,6 +57,10 @@ const Chat: React.FC = () => {
 
 	React.useEffect(/* 当前副作用在账号切换时关闭旧账号的删除确认框。 */ () => {
 		setDeleteTarget(null);
+	}, [activeAccountID]);
+
+	React.useEffect(/* 当前副作用在账号切换时关闭旧账号的手动触发对话框。 */ () => {
+		setManualRuleOpen(false);
 	}, [activeAccountID]);
 
 	/** 打开指定会话的删除确认框，不改变当前选中会话。 */
@@ -81,6 +88,7 @@ const Chat: React.FC = () => {
             <p className="mt-0.5 text-xs font-medium text-slate-500">复用账号实时连接，消息按账号完全隔离</p>
           </div>
           <div className="flex items-center gap-2">
+            <button type="button" onClick={/* 当前回调打开当前账号的手动触发对话框。 */ () => setManualRuleOpen(true)} disabled={!activeAccountID} className="flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-600 transition hover:border-sky-200 hover:text-sky-600 disabled:cursor-not-allowed disabled:opacity-50" title="手动触发自动化规则"><PlayCircle className="h-3.5 w-3.5" />手动触发</button>
             <BrowserNotificationToggle />
             <div className={`flex items-center gap-2 rounded-full px-3 py-1.5 text-xs font-bold ${liveState === 'online' ? 'bg-emerald-50 text-emerald-700' : liveState === 'connecting' ? 'bg-amber-50 text-amber-700' : 'bg-red-50 text-red-700'}`}>
               {liveState === 'online' ? <Wifi className="h-3.5 w-3.5" /> : <WifiOff className="h-3.5 w-3.5" />}
@@ -294,6 +302,8 @@ const Chat: React.FC = () => {
       {itemPickerOpen && <ChatItemPickerDialog open accountID={activeAccountID} chatID={activeChatID} onSent={acceptOutgoingMessage} onClose={/* 当前回调关闭当前会话的商品选择弹窗。 */ () => setItemPickerOpen(false)} />}
 
 		{deleteTarget && <DeleteConversationDialog buyerName={deleteTarget.peer_name || `用户 ${deleteTarget.peer_user_id}`} deleting={deletingChatID === deleteTarget.chat_id} error={deleteError} onCancel={/* 当前回调在未提交时关闭会话删除确认框。 */ () => setDeleteTarget(null)} onConfirm={/* 当前回调提交当前确认框中的会话删除。 */ () => void confirmDeleteConversation()} />}
+
+		{manualRuleOpen && <ManualRuleTriggerDialog open accountID={activeAccountID} onClose={/* 当前回调收起手动触发对话框。 */ () => setManualRuleOpen(false)} />}
 
       <Lightbox open={lightboxIndex >= 0} index={Math.max(lightboxIndex, 0)} close={/* 当前回调关闭图片灯箱。 */ () => setLightboxIndex(-1)} slides={imageSlides} />
     </section>

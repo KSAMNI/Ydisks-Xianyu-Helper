@@ -2164,6 +2164,61 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  "/api/v1/automation-runs/manual":
+    post:
+      operationId: postApiV1AutomationRunsManual
+      summary: postApiV1AutomationRunsManual
+      description: 在聊天内对指定订单人工执行一条付款发货或评价赠品规则；绕过账号自动发货开关与评价时间窗，但仍校验账号状态、规则启用与订单归属。
+      security: [{cookieAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AutomationManualRuleRunRequest'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutomationManualRuleRunResponse'
+        '400':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   "/api/v1/automation-runs/{run_id}/resolve":
     post:
       operationId: postApiV1AutomationRunsByrun_idResolve
@@ -8918,6 +8973,19 @@ components:
       oneOf:
         - $ref: '#/components/schemas/AutomationRuleListResponse'
         - $ref: '#/components/schemas/AutomationRulePageResponse'
+    AutomationManualRuleRunRequest:
+      type: object
+      required: [rule_id, order_id]
+      properties:
+        rule_id: {type: integer, minimum: 1, description: 操作者选择的已启用自动化规则标识。}
+        order_id: {type: string, minLength: 1, description: 操作者填写的订单号；后端复核订单与规则是否属于同一账号。}
+    AutomationManualRuleRunResponse:
+      type: object
+      required: [success, sent, message]
+      properties:
+        success: {type: boolean}
+        sent: {type: integer, description: 本次人工触发实际发送的卡密或消息条数。}
+        message: {type: string, description: 面向操作者的结果说明，不包含卡密正文或账号凭证。}
     DefaultReplyMutationRequest:
       type: object
       description: 账号默认回复配置；图片字段缺省保留已有来源，显式空串清除，URL 与本地路径不能同时非空。
