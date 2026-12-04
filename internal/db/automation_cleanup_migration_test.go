@@ -79,10 +79,13 @@ func TestMultiDB_DeletedAutomationRulesUpgrade(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					// ruleID、err 为旧版规则创建普通卡密动作，另用原始 SQL 构造模板变量历史引用。
-					ruleID, err := store.Automation.Create(ctx, makeAutomationRule(cookieID, userID, scenario.name, "paid", !scenario.disabled, 100,
-						AutomationActionInput{ActionType: "send_card", CardID: cardID, Enabled: true}))
+					// ruleID、err 使用 00041 已存在列构造旧版规则；最新 Create 会写入后续迁移新增的动作列，不能用于旧 schema。
+					ruleID, err := insertReturningID(ctx, store.DB, target.dialect, `INSERT INTO automation_rules (user_id,cookie_id,item_id,name,trigger_type,enabled,priority,config_json,sku_migration_status) VALUES (?,?,?,'rule-paid','paid',?,100,'{}','ready')`, userID, cookieID, scenario.name, boolToInt(!scenario.disabled))
 					if err != nil {
+						t.Fatal(err)
+					}
+					// err 使用历史列写入普通卡密动作，供卡密外键清理断言使用。
+					if _, err := store.DB.ExecContext(ctx, `INSERT INTO automation_rule_actions (rule_id,action_type,card_id,delivery_count,enabled,sort_order) VALUES (?,'send_card',?,1,1,1)`, ruleID, cardID); err != nil {
 						t.Fatal(err)
 					}
 					// err 保存历史模板动作插入错误，模板选择不参与此次卡密外键清理。
@@ -194,10 +197,13 @@ func TestMultiDB_DeletedAutomationRulesSharedCard(t *testing.T) {
 			var ruleIDs []int64
 			// item 为同账号的两个商品提供独立规则匹配条件。
 			for _, item := range []string{"deleted", "live"} {
-				// ruleID、err 保存引用共享卡密的规则创建结果。
-				ruleID, err := store.Automation.Create(ctx, makeAutomationRule(cookieID, userID, item, "paid", true, 100,
-					AutomationActionInput{ActionType: "send_card", CardID: cardID, Enabled: true}))
+				// ruleID、err 用 00042 已存在列构造规则；最新 Create 会写入后续迁移新增的动作列，不能用于旧库夹具。
+				ruleID, err := insertReturningID(ctx, store.DB, target.dialect, `INSERT INTO automation_rules (user_id,cookie_id,item_id,name,trigger_type,enabled,priority,config_json,sku_migration_status) VALUES (?,?,?,'rule-paid','paid',1,100,'{}','ready')`, userID, cookieID, item)
 				if err != nil {
+					t.Fatal(err)
+				}
+				// err 用历史列写入引用共享卡密的发卡动作，供升级清理断言使用。
+				if _, err := store.DB.ExecContext(ctx, `INSERT INTO automation_rule_actions (rule_id,action_type,card_id,delivery_count,enabled,sort_order) VALUES (?,'send_card',?,1,1,1)`, ruleID, cardID); err != nil {
 					t.Fatal(err)
 				}
 				ruleIDs = append(ruleIDs, ruleID)

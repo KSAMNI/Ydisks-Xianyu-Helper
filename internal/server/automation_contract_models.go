@@ -12,6 +12,8 @@ type automationActionResponse struct {
 	CardName string `json:"card_name"`
 	// DeliveryCount 是动作发送数量。
 	DeliveryCount int `json:"delivery_count"`
+	// SingleGiftPerOrder 表示评价赠品动作在订单购买多件时也只发送一次。
+	SingleGiftPerOrder bool `json:"single_gift_per_order"`
 	// MessageTemplate 是动作消息模板。
 	MessageTemplate string `json:"message_template"`
 	// DelaySeconds 是动作延迟秒数。

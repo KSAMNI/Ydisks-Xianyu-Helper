@@ -178,12 +178,12 @@ func (e *automationActionExecutor) prepareTemplateDelivery(ctx context.Context, 
 				return templateDeliveryState{}, errors.New("API 卡发货客户端未初始化")
 			}
 		}
-		// count 保存按订单数量折算后的变量卡密份数。
+		// count 保存按订单数量折算后的变量卡密份数；评价赠品开启“多件只发一份”时折算倍数为 1。
 		count := binding.DeliveryCount
 		if count <= 0 {
 			count = 1
 		}
-		count *= deliveryQuantity(task)
+		count *= deliveryUnitMultiplier(task, action)
 		state.bindingCards[binding.VariableKey] = templateBindingCard{binding: binding, card: card, count: count}
 	}
 	return state, nil

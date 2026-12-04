@@ -2474,6 +2474,8 @@ export interface components {
             action_type: string;
             card_id: number;
             delivery_count: number;
+            /** @description 评价赠品专用：为 true 时一个订单只发送一次赠品（每件份数按每单份数解释），忽略购买件数；仅 buyer_reviewed 规则允许为 true，省略视为 false。 */
+            single_gift_per_order?: boolean;
             message_template: string;
             delay_seconds: number;
             config_json: string;
@@ -2492,7 +2494,7 @@ export interface components {
             trigger_type: string;
             enabled: boolean;
             priority: number;
-            /** @description 规则 JSON 配置；账号级 order_paid 仅在 allow_all_items 为布尔 true 时允许全商品兜底，省略或 false 均不授权。 */
+            /** @description 规则 JSON 配置；账号级 order_paid 仅在 allow_all_items 为布尔 true 时允许全商品兜底，省略或 false 均不授权；buyer_reviewed 可用 review_gift_max_hours（1-8760 整数小时，0 或省略表示不限制）限定付款到评价的时间窗，其他触发器不得携带该键。 */
             config_json: string;
             actions: components["schemas"]["AutomationActionRequest"][];
         };
@@ -2502,6 +2504,8 @@ export interface components {
             card_id: number;
             card_name: string;
             delivery_count: number;
+            /** @description 评价赠品专用：为 true 时一个订单只发送一次赠品（每件份数按每单份数解释），忽略购买件数；其他触发类型必须为 false。 */
+            single_gift_per_order: boolean;
             message_template: string;
             delay_seconds: number;
             config_json: string;
@@ -2524,7 +2528,7 @@ export interface components {
             trigger_type: string;
             enabled: boolean;
             priority: number;
-            /** @description 规则 JSON 配置；账号级 order_paid 仅在 allow_all_items 为布尔 true 时允许全商品兜底，省略或 false 均不授权。 */
+            /** @description 规则 JSON 配置；账号级 order_paid 仅在 allow_all_items 为布尔 true 时允许全商品兜底，省略或 false 均不授权；buyer_reviewed 可用 review_gift_max_hours（1-8760 整数小时，0 或省略表示不限制）限定付款到评价的时间窗，其他触发器不得携带该键。 */
             config_json: string;
             /** @enum {string} */
             sku_migration_status: "pending" | "ready" | "needs_reconfiguration";

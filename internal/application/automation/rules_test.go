@@ -389,3 +389,64 @@ func TestRuleServiceNormalizesPageLimit(t *testing.T) {
 func containsRuleError(err error, want string) bool {
 	return err != nil && want != "" && strings.Contains(err.Error(), want)
 }
+
+// TestRuleServiceNormalizesSingleGiftPerOrder 验证多件只发一份只能出现在评价赠品规则中并被写入动作输入。
+func TestRuleServiceNormalizesSingleGiftPerOrder(t *testing.T) {
+	// service 是绑定测试端口的规则应用服务。
+	service := NewRuleService(&ruleRepositoryFake{}, &ruleOwnershipFake{})
+	// giftDraft 是开启多件只发一份的评价赠品规则草稿。
+	giftDraft := RuleDraft{CookieID: "account-1", TriggerType: TriggerBuyerReviewed, Actions: []ActionDraft{{ActionType: ActionSendCard, CardID: 7, DeliveryCount: 2, SingleGiftPerOrder: true}}}
+	// input、err 保存规范化结果与校验错误。
+	input, err := service.Normalize(context.Background(), 9, giftDraft)
+	if err != nil || len(input.Actions) != 1 || !input.Actions[0].SingleGiftPerOrder {
+		t.Fatalf("评价赠品应保留多件只发一份: actions=%+v err=%v", input.Actions, err)
+	}
+	// paidDraft 是在付款发货规则中误用该开关的草稿。
+	paidDraft := RuleDraft{CookieID: "account-1", TriggerType: TriggerOrderPaid, Actions: []ActionDraft{{ActionType: ActionSendCard, CardID: 7, SingleGiftPerOrder: true}}}
+	// paidErr 保存付款发货规则误用该开关时的校验错误。
+	if _, paidErr := service.Normalize(context.Background(), 9, paidDraft); paidErr == nil || !strings.Contains(paidErr.Error(), "多件只发一份") {
+		t.Fatalf("付款发货规则必须拒绝多件只发一份: %v", paidErr)
+	}
+}
+
+// TestRuleServiceValidatesReviewGiftWindow 验证评价赠品时间窗只能出现在评价赠品规则上且范围受限。
+func TestRuleServiceValidatesReviewGiftWindow(t *testing.T) {
+	// service 是绑定测试端口的规则应用服务。
+	service := NewRuleService(&ruleRepositoryFake{}, &ruleOwnershipFake{})
+	// giftDraft 是合法的评价赠品时间窗规则草稿。
+	giftDraft := RuleDraft{CookieID: "account-1", TriggerType: TriggerBuyerReviewed, ConfigJSON: `{"review_gift_max_hours":72}`, Actions: []ActionDraft{{ActionType: ActionSendCard, CardID: 7}}}
+	// err 保存合法时间窗配置的规范化错误。
+	if _, err := service.Normalize(context.Background(), 3, giftDraft); err != nil {
+		t.Fatalf("合法的评价赠品时间窗应通过: %v", err)
+	}
+	// cases 保存非法时间窗配置：其他触发器、非整数、越界和负数。
+	cases := []struct {
+		// name 是当前非法配置的测试名称。
+		name string
+		// trigger 是规则触发类型。
+		trigger string
+		// config 是规则配置 JSON 文本。
+		config string
+	}{
+		{name: "付款发货不允许", trigger: TriggerOrderPaid, config: `{"review_gift_max_hours":72}`},
+		{name: "非整数", trigger: TriggerBuyerReviewed, config: `{"review_gift_max_hours":"72"}`},
+		{name: "超过上限", trigger: TriggerBuyerReviewed, config: `{"review_gift_max_hours":9000}`},
+		{name: "负数", trigger: TriggerBuyerReviewed, config: `{"review_gift_max_hours":-1}`},
+	}
+	for /* testCase 是当前待验证的非法时间窗配置。 */ _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			// draft 是携带非法时间窗配置的规则草稿。
+			draft := RuleDraft{CookieID: "account-1", TriggerType: testCase.trigger, ConfigJSON: testCase.config, Actions: []ActionDraft{{ActionType: ActionSendCard, CardID: 7}}}
+			// err 保存非法时间窗配置的校验错误。
+			if _, err := service.Normalize(context.Background(), 3, draft); err == nil {
+				t.Fatalf("非法时间窗必须被拒绝: %s", testCase.config)
+			}
+		})
+	}
+	// paidZeroDraft 用 0 表示不限制，其他触发器写回 0 时不能误拒。
+	paidZeroDraft := RuleDraft{CookieID: "account-1", TriggerType: TriggerOrderPaid, ConfigJSON: `{"review_gift_max_hours":0}`, Actions: []ActionDraft{{ActionType: ActionSendCard, CardID: 7}}}
+	// err 保存 0 值配置的规范化错误。
+	if _, err := service.Normalize(context.Background(), 3, paidZeroDraft); err != nil {
+		t.Fatalf("0 表示不限制时应允许保存: %v", err)
+	}
+}

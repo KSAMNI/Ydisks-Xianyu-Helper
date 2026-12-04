@@ -90,6 +90,8 @@ interface AutomationActionRequestPayload {
   card_id: number;
   /** 普通卡券动作的发货数量。 */
   delivery_count: number;
+  /** 评价赠品专用：为 true 时一个订单只发送一份赠品。 */
+  single_gift_per_order: boolean;
   /** 文本动作正文。 */
   message_template: string;
   /** 动作延迟秒数。 */
@@ -205,6 +207,7 @@ const normalizeShippingRules = (rules: any[]): ShippingRule[] => rules.map(/* �
           card_id: Number(action.card_id || 0),
           card_name: action.card_name || '',
           delivery_count: Number(action.delivery_count || 1),
+          single_gift_per_order: action.single_gift_per_order === true,
           message_template: action.message_template || '',
           delay_seconds: Number(action.delay_seconds || 0),
           config_json: action.config_json || '{}',
@@ -229,6 +232,7 @@ const normalizeShippingRules = (rules: any[]): ShippingRule[] => rules.map(/* �
               card_id: Number(action.card_id || 0),
               card_name: action.card_name || '',
               delivery_count: Number(action.delivery_count || 1),
+              single_gift_per_order: action.single_gift_per_order === true,
               enabled: action.enabled !== false,
               delay_override: cfg.delay_override === true,
               delay_seconds: Number(action.delay_seconds || 0),
@@ -333,6 +337,7 @@ export const updateShippingRule = async (rule: Partial<ShippingRule>): Promise<O
             delivery_template_id: variant.delivery_template_id,
             template_bindings: variant.template_bindings,
             delivery_count: variant.delivery_count || 1,
+            single_gift_per_order: triggerType === 'buyer_reviewed' && variant.single_gift_per_order === true,
             enabled: variant.enabled !== false,
             sort_order: index + 1,
             delay_seconds: variant.delay_seconds || 0,
@@ -367,6 +372,7 @@ export const updateShippingRule = async (rule: Partial<ShippingRule>): Promise<O
           action_type: action.action_type,
           card_id: action.card_id || 0,
           delivery_count: action.delivery_count || 1,
+          single_gift_per_order: triggerType === 'buyer_reviewed' && action.single_gift_per_order === true,
           message_template: action.message_template || '',
           delay_seconds: action.delay_seconds || 0,
         config_json: action.config_json || '{}',

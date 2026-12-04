@@ -8840,6 +8840,7 @@ components:
         action_type: {type: string}
         card_id: {type: integer}
         delivery_count: {type: integer}
+        single_gift_per_order: {type: boolean, description: '评价赠品专用：为 true 时一个订单只发送一次赠品（每件份数按每单份数解释），忽略购买件数；仅 buyer_reviewed 规则允许为 true，省略视为 false。'}
         message_template: {type: string}
         delay_seconds: {type: integer}
         config_json: {type: string}
@@ -8858,17 +8859,18 @@ components:
         trigger_type: {type: string}
         enabled: {type: boolean}
         priority: {type: integer}
-        config_json: {type: string, description: '规则 JSON 配置；账号级 order_paid 仅在 allow_all_items 为布尔 true 时允许全商品兜底，省略或 false 均不授权。'}
+        config_json: {type: string, description: '规则 JSON 配置；账号级 order_paid 仅在 allow_all_items 为布尔 true 时允许全商品兜底，省略或 false 均不授权；buyer_reviewed 可用 review_gift_max_hours（1-8760 整数小时，0 或省略表示不限制）限定付款到评价的时间窗，其他触发器不得携带该键。'}
         actions: {type: array, items: {$ref: '#/components/schemas/AutomationActionRequest'}}
     AutomationActionResponse:
       type: object
-      required: [id, action_type, card_id, card_name, delivery_count, message_template, delay_seconds, config_json, enabled, sort_order, delivery_template_id, delivery_template_name, template_keys, template_bindings, custom_variables]
+      required: [id, action_type, card_id, card_name, delivery_count, single_gift_per_order, message_template, delay_seconds, config_json, enabled, sort_order, delivery_template_id, delivery_template_name, template_keys, template_bindings, custom_variables]
       properties:
         id: {type: integer}
         action_type: {type: string}
         card_id: {type: integer}
         card_name: {type: string}
         delivery_count: {type: integer}
+        single_gift_per_order: {type: boolean, description: '评价赠品专用：为 true 时一个订单只发送一次赠品（每件份数按每单份数解释），忽略购买件数；其他触发类型必须为 false。'}
         message_template: {type: string}
         delay_seconds: {type: integer}
         config_json: {type: string}
@@ -8891,7 +8893,7 @@ components:
         trigger_type: {type: string}
         enabled: {type: boolean}
         priority: {type: integer}
-        config_json: {type: string, description: '规则 JSON 配置；账号级 order_paid 仅在 allow_all_items 为布尔 true 时允许全商品兜底，省略或 false 均不授权。'}
+        config_json: {type: string, description: '规则 JSON 配置；账号级 order_paid 仅在 allow_all_items 为布尔 true 时允许全商品兜底，省略或 false 均不授权；buyer_reviewed 可用 review_gift_max_hours（1-8760 整数小时，0 或省略表示不限制）限定付款到评价的时间窗，其他触发器不得携带该键。'}
         sku_migration_status: {type: string, enum: [pending, ready, needs_reconfiguration]}
         actions: {type: array, items: {$ref: '#/components/schemas/AutomationActionResponse'}}
         created_at: {type: string}

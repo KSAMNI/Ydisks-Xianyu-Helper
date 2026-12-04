@@ -10,13 +10,13 @@ buildAdjustPriceConfig,
 buildReviewConfig,
 cardActionsForTrigger,
 defaultRuleName,
-reviewLookbackHours,
+reviewGiftWindowHours,reviewLookbackHours,
 emptyVariant,
 hasCompleteTemplateBindings,
 isValidAdjustPrice,needsAllItemsConfirmation,
 parseJSONObject,
 shouldReplaceGeneratedName,
-statusPill,withAllItemsConfirmation,
+normalizeRuleConfig,statusPill,withAllItemsConfirmation,withReviewGiftWindow,
 } from './utils';
 
 // rule 是规则工具测试使用的最小规则对象。
@@ -124,7 +124,7 @@ describe('规则工具函数', /* 当前回调处理规则配置和展示状态�
   });
 
   test('创建空规格并选择账号展示名称', /* 当前回调处理规则配置和展示状态。 */ () => {
-    expect(emptyVariant()).toEqual({ spec_name: '', spec_value: '', card_id: 0, delivery_count: 1, enabled: true, delay_override: false, delay_seconds: 0, delivery_mode: 'card', delivery_template_id: 0, template_bindings: [], custom_variables: {} });
+    expect(emptyVariant()).toEqual({ spec_name: '', spec_value: '', card_id: 0, delivery_count: 1, single_gift_per_order: false, enabled: true, delay_override: false, delay_seconds: 0, delivery_mode: 'card', delivery_template_id: 0, template_bindings: [], custom_variables: {} });
     // idOnly 是仅包含平台账号标识的最小账号对象。
     const idOnly = { id: 'account-1' } as AccountDetail;
     expect(accountLabel({ id: 'a', nickname: '昵称' } as AccountDetail)).toBe('昵称');
@@ -161,4 +161,19 @@ test('旧账号级规则显示待确认提示', /* 当前回调验证规则列�
   expect(needsAllItemsConfirmation(rule({ config_json: '{"allow_all_items":true}' }))).toBe(false);
   expect(needsAllItemsConfirmation(rule({ item_id: 'item-a' }))).toBe(false);
   expect(needsAllItemsConfirmation(rule({ trigger_type: 'buyer_reviewed' }))).toBe(false);
+});
+
+// 评价赠品时间窗只随评价赠品规则保存，并在其他触发器上被移除。
+test('评价赠品时间窗读写与触发器归一化', /* 当前回调验证评价赠品时间窗配置。 */ () => {
+  expect(reviewGiftWindowHours(undefined)).toBe(0);
+  expect(reviewGiftWindowHours('{"review_gift_max_hours":72}')).toBe(72);
+  expect(reviewGiftWindowHours('{"review_gift_max_hours":"72"}')).toBe(0);
+  expect(reviewGiftWindowHours('{"review_gift_max_hours":-1}')).toBe(0);
+  expect(withReviewGiftWindow('{}', 24)).toBe('{"review_gift_max_hours":24}');
+  expect(withReviewGiftWindow('{"review_gift_max_hours":24}', 0)).toBe('{}');
+  expect(withReviewGiftWindow('{}', 99999)).toBe('{"review_gift_max_hours":8760}');
+  expect(normalizeRuleConfig('buyer_reviewed', '{"review_gift_max_hours":48}')).toBe('{"review_gift_max_hours":48}');
+  expect(normalizeRuleConfig('order_paid', '{"review_gift_max_hours":48,"allow_all_items":true}')).toBe('{"allow_all_items":true}');
+  expect(normalizeRuleConfig('order_paid', '{}')).toBe('{}');
+  expect(reviewGiftWindowHours('{"review_gift_max_hours":9000}')).toBe(9000);
 });

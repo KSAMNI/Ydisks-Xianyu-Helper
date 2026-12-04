@@ -1359,6 +1359,36 @@ test('updateShippingRule posts buyer reviewed gift payload to automation-rules',
   ]);
 } /* 测试回调验证：updateShippingRule posts buyer reviewed gift payload to automation-rules。 */);
 
+test('updateShippingRule sends single gift per order for buyer reviewed rules', async () => {
+  const fetchMock = vi.fn().mockImplementation(/* 每次调用都返回新的响应对象，避免响应体被重复读取。 */ () => jsonResponse({ success: true, id: 2 })); /* fetchMock 表示 fetchMock。 */
+  stubContractFetch(fetchMock);
+
+  await updateShippingRule({
+    cookie_id: 'cookie-1',
+    item_id: 'item-1',
+    trigger_type: 'buyer_reviewed',
+    enabled: true,
+    variants: [{ spec_name: '', spec_value: '', card_id: 7, delivery_count: 1, single_gift_per_order: true, enabled: true }],
+  });
+  const giftBody = JSON.parse(fetchMock.mock.calls[0][1].body); /* giftBody 表示评价赠品请求体。 */
+  expect(giftBody.actions[0]).toMatchObject({ action_type: 'send_card', card_id: 7, delivery_count: 1, single_gift_per_order: true });
+}); /* 测试回调验证：评价赠品规则提交多件只发一份。 */
+
+test('updateShippingRule clears single gift per order for other triggers', async () => {
+  const fetchMock = vi.fn().mockImplementation(/* 每次调用都返回新的响应对象，避免响应体被重复读取。 */ () => jsonResponse({ success: true, id: 2 })); /* fetchMock 表示 fetchMock。 */
+  stubContractFetch(fetchMock);
+
+  await updateShippingRule({
+    cookie_id: 'cookie-1',
+    item_id: 'item-1',
+    trigger_type: 'order_paid',
+    enabled: true,
+    variants: [{ spec_name: '', spec_value: '', card_id: 7, delivery_count: 1, single_gift_per_order: true, enabled: true }],
+  });
+  const paidBody = JSON.parse(fetchMock.mock.calls[0][1].body); /* paidBody 表示付款发货请求体。 */
+  expect(paidBody.actions[0]).toMatchObject({ action_type: 'send_card', single_gift_per_order: false });
+}); /* 测试回调验证：其他触发类型不携带多件只发一份。 */
+
 test('updateShippingRule posts every matching card action before confirm shipment', async () => {
   const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ success: true, id: 3 })); /* fetchMock 表示fetchMock。 */
   stubContractFetch(fetchMock);

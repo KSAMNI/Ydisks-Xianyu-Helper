@@ -57,6 +57,7 @@ export const emptyVariant = (): ShippingVariant => ({
   spec_value: '',
   card_id: 0,
   delivery_count: 1,
+  single_gift_per_order: false,
   enabled: true,
   delay_override: false,
   delay_seconds: 0,
@@ -125,6 +126,39 @@ export const buildReviewConfig = (raw?: string, patch: Record<string, number> = 
     ...lookback,
     ...patch,
   });
+};
+
+// reviewGiftWindowHours 从规则配置读取评价赠品的付款到评价时间窗小时数；缺省或非法时返回 0（不限制）。
+export const reviewGiftWindowHours = (raw?: string) => {
+  // value 是配置中的原始时间窗值，只接受数字类型，避免把字符串当作合法小时数。
+  const value = parseJSONObject(raw).review_gift_max_hours;
+  // hours 是归一后的数值；非数字一律按未配置处理。
+  const hours = typeof value === 'number' ? value : 0;
+  // 超出上限的存量值原样回显，让管理员看到并修正，而不是误显示为“不限制”。
+  if (!Number.isFinite(hours) || hours <= 0) return 0;
+  return Math.floor(hours);
+};
+
+// withReviewGiftWindow 写回评价赠品时间窗；小时数不大于 0 时移除该配置项。
+export const withReviewGiftWindow = (raw: string | undefined, hours: number) => {
+  // config 是规则配置对象，保留其他字段。
+  const config = parseJSONObject(raw);
+  if (!(hours > 0)) {
+    delete config.review_gift_max_hours;
+    return JSON.stringify(config);
+  }
+  // bounded 是限制在 1 到 8760 之间的整数小时数。
+  const bounded = Math.min(Math.max(Math.floor(hours), 1), 8760);
+  return JSON.stringify({ ...config, review_gift_max_hours: bounded });
+};
+
+// normalizeRuleConfig 按触发类型规范化规则配置：评价赠品保留时间窗，其他触发器必须移除。
+export const normalizeRuleConfig = (trigger: AutomationTriggerType, raw?: string) => {
+  if (trigger === 'buyer_reviewed') return withReviewGiftWindow(raw, reviewGiftWindowHours(raw));
+  // config 保存去掉赠品时间窗后的规则配置，避免后端拒绝其他触发器的残留配置。
+  const config = parseJSONObject(raw);
+  delete config.review_gift_max_hours;
+  return JSON.stringify(config);
 };
 
 // defaultRuleName 根据触发类型和商品标签生成规则默认名称。

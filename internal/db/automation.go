@@ -448,7 +448,7 @@ func (a *AutomationRules) Actions(ctx context.Context, ruleID int64) ([]Automati
 	// rows、err 用于本次流程后续判断的rows、err
 	rows, err := a.DB.QueryContext(ctx, `
 SELECT a.id,a.rule_id,a.action_type,COALESCE(a.card_id,0),COALESCE(c.name,''),a.delivery_count,
-       a.message_template,a.delay_seconds,a.config_json,a.enabled,a.sort_order,
+       a.single_gift_per_order,a.message_template,a.delay_seconds,a.config_json,a.enabled,a.sort_order,
        COALESCE(a.delivery_template_id,0),COALESCE(t.name,'')
   FROM automation_rule_actions a
   LEFT JOIN cards c ON c.id=a.card_id
@@ -465,13 +465,16 @@ SELECT a.id,a.rule_id,a.action_type,COALESCE(a.card_id,0),COALESCE(c.name,''),a.
 		var act AutomationAction
 		// enabled 用于本次流程后续判断的启用状态
 		var enabled int
+		// singleGiftPerOrder 保存“评价赠品多件只发一份”开关的整数列读取结果。
+		var singleGiftPerOrder int
 		if // err 用于本次流程后续判断的err
 		err := rows.Scan(&act.ID, &act.RuleID, &act.ActionType, &act.CardID, &act.CardName,
-			&act.DeliveryCount, &act.MessageTemplate, &act.DelaySeconds, &act.ConfigJSON, &enabled,
+			&act.DeliveryCount, &singleGiftPerOrder, &act.MessageTemplate, &act.DelaySeconds, &act.ConfigJSON, &enabled,
 			&act.SortOrder, &act.DeliveryTemplateID, &act.DeliveryTemplateName); err != nil {
 			return nil, err
 		}
 		act.Enabled = enabled != 0
+		act.SingleGiftPerOrder = singleGiftPerOrder != 0
 		out = append(out, act)
 	}
 	// rowsErr 保存动作基础游标遍历错误。

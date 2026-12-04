@@ -718,18 +718,23 @@ func actionMatchesOrderSpec(task Task, action db.AutomationAction) bool {
 }
 
 // deliverySendCount 根据动作单份数量和订单购买数量计算实际发送数量。
+// 评价赠品开启“多件只发一份”时不再乘以购买件数，此时每件份数按每单份数解释。
 func deliverySendCount(task Task, action db.AutomationAction) int {
-	// perUnit 是每个购买单位对应的卡密数量。
+	// perUnit 是每个购买单位对应的卡密数量；开关开启时它就是整单发送份数。
 	perUnit := action.DeliveryCount
 	if perUnit <= 0 {
 		perUnit = 1
 	}
-	// qty 是订单购买数量。
-	qty := parsePositiveInt(task.Quantity)
-	if qty <= 0 {
-		qty = 1
+	return perUnit * deliveryUnitMultiplier(task, action)
+}
+
+// deliveryUnitMultiplier 返回动作需要相乘的发货倍数：评价赠品开启“多件只发一份”时固定为 1，
+// 其余情况按订单购买件数计算，件数缺失或非法时按 1 件处理。
+func deliveryUnitMultiplier(task Task, action db.AutomationAction) int {
+	if action.SingleGiftPerOrder && task.TriggerType == TriggerBuyerReviewed {
+		return 1
 	}
-	return perUnit * qty
+	return deliveryQuantity(task)
 }
 
 // parsePositiveInt 将数量文本解析为非负整数，非法值返回零。

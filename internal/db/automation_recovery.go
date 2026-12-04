@@ -620,9 +620,9 @@ func insertAutomationActionTx(ctx context.Context, tx *sql.Tx, dialect Dialect, 
 	// id、err 保存新动作主键和动作写入错误。
 	id, err := insertReturningID(ctx, tx, dialect, `
 INSERT INTO automation_rule_actions
-	    (rule_id,action_type,card_id,delivery_count,message_template,delay_seconds,config_json,enabled,sort_order,delivery_template_id)
-VALUES (?,?,?,?,?,?,?,?,?,?)`,
-		ruleID, act.ActionType, nullInt64(act.CardID), act.DeliveryCount, act.MessageTemplate,
+	    (rule_id,action_type,card_id,delivery_count,single_gift_per_order,message_template,delay_seconds,config_json,enabled,sort_order,delivery_template_id)
+VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+		ruleID, act.ActionType, nullInt64(act.CardID), act.DeliveryCount, boolToInt(act.SingleGiftPerOrder), act.MessageTemplate,
 		act.DelaySeconds, configJSON, boolToInt(act.Enabled), act.SortOrder, nullInt64(act.DeliveryTemplateID))
 	if err != nil {
 		return 0, err

@@ -26,15 +26,17 @@ type automationTemplateBindingRequest struct {
 // automationActionRequest 是自动化动作请求 DTO。
 type automationActionRequest struct {
 	// ID 是更新时对应的既有动作标识；创建时为零。
-	ID              int64  `json:"id"`
-	ActionType      string `json:"action_type"`
-	CardID          int64  `json:"card_id"`
-	DeliveryCount   int    `json:"delivery_count"`
-	MessageTemplate string `json:"message_template"`
-	DelaySeconds    int    `json:"delay_seconds"`
-	ConfigJSON      string `json:"config_json"`
-	Enabled         *bool  `json:"enabled"`
-	SortOrder       int    `json:"sort_order"`
+	ID            int64  `json:"id"`
+	ActionType    string `json:"action_type"`
+	CardID        int64  `json:"card_id"`
+	DeliveryCount int    `json:"delivery_count"`
+	// SingleGiftPerOrder 表示评价赠品在订单购买多件时也只发送一次；缺省或 false 时保持按件数发送。
+	SingleGiftPerOrder *bool  `json:"single_gift_per_order"`
+	MessageTemplate    string `json:"message_template"`
+	DelaySeconds       int    `json:"delay_seconds"`
+	ConfigJSON         string `json:"config_json"`
+	Enabled            *bool  `json:"enabled"`
+	SortOrder          int    `json:"sort_order"`
 	// DeliveryTemplateID 是模板发货动作引用的模板标识。
 	DeliveryTemplateID int64 `json:"delivery_template_id"`
 	// TemplateBindings 是模板变量绑定列表。
@@ -169,8 +171,9 @@ func automationRulesJSON(rules []automationapp.Rule) []automationRuleResponse {
 		for _, action := range rule.Actions {
 			actions = append(actions, automationActionResponse{
 				ID: action.ID, ActionType: action.ActionType, CardID: action.CardID, CardName: action.CardName,
-				DeliveryCount: action.DeliveryCount, MessageTemplate: action.MessageTemplate,
-				DelaySeconds: action.DelaySeconds, ConfigJSON: action.ConfigJSON, Enabled: action.Enabled,
+				DeliveryCount: action.DeliveryCount, SingleGiftPerOrder: action.SingleGiftPerOrder,
+				MessageTemplate: action.MessageTemplate,
+				DelaySeconds:    action.DelaySeconds, ConfigJSON: action.ConfigJSON, Enabled: action.Enabled,
 				SortOrder: action.SortOrder, DeliveryTemplateID: action.DeliveryTemplateID,
 				DeliveryTemplateName: action.DeliveryTemplateName, TemplateKeys: append([]string(nil), action.TemplateKeys...),
 				TemplateBindings: automationTemplateBindingResponses(action.TemplateBindings), CustomVariables: copyAutomationCustomVariables(action.CustomVariables),
@@ -322,7 +325,8 @@ func automationRuleDraft(req automationRuleRequest) automationapp.RuleDraft {
 			bindings = append(bindings, automationapp.TemplateBinding{VariableKey: strings.TrimSpace(binding.Key), CardID: binding.CardID, DeliveryCount: binding.DeliveryCount})
 		}
 		actions = append(actions, automationapp.ActionDraft{ID: action.ID, ActionType: action.ActionType, CardID: action.CardID,
-			DeliveryCount: action.DeliveryCount, MessageTemplate: action.MessageTemplate, DelaySeconds: action.DelaySeconds,
+			DeliveryCount: action.DeliveryCount, SingleGiftPerOrder: action.SingleGiftPerOrder != nil && *action.SingleGiftPerOrder,
+			MessageTemplate: action.MessageTemplate, DelaySeconds: action.DelaySeconds,
 			ConfigJSON: action.ConfigJSON, Enabled: action.Enabled, SortOrder: action.SortOrder,
 			DeliveryTemplateID: action.DeliveryTemplateID, TemplateBindings: bindings, CustomVariables: copyAutomationCustomVariables(action.CustomVariables)})
 	}

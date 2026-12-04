@@ -296,7 +296,7 @@ func automationRulesModel(rules []db.AutomationRule) []automationapp.Rule {
 				bindings = append(bindings, automationapp.TemplateBinding{VariableKey: binding.VariableKey, CardID: binding.CardID, CardName: binding.CardName, DeliveryCount: binding.DeliveryCount})
 			}
 			actions = append(actions, automationapp.Action{ID: action.ID, ActionType: action.ActionType, CardID: action.CardID,
-				CardName: action.CardName, DeliveryCount: action.DeliveryCount, MessageTemplate: action.MessageTemplate,
+				CardName: action.CardName, DeliveryCount: action.DeliveryCount, SingleGiftPerOrder: action.SingleGiftPerOrder, MessageTemplate: action.MessageTemplate,
 				DelaySeconds: action.DelaySeconds, ConfigJSON: action.ConfigJSON, Enabled: action.Enabled, SortOrder: action.SortOrder,
 				DeliveryTemplateID: action.DeliveryTemplateID, DeliveryTemplateName: action.DeliveryTemplateName,
 				TemplateMessageItems: append([]deliverytemplate.Message(nil), action.TemplateMessageItems...),
@@ -350,7 +350,7 @@ func automationRuleInputDB(input automationapp.RuleInput) db.AutomationRuleInput
 			bindings = append(bindings, db.DeliveryTemplateBinding{VariableKey: binding.VariableKey, CardID: binding.CardID, CardName: binding.CardName, DeliveryCount: binding.DeliveryCount})
 		}
 		actions = append(actions, db.AutomationActionInput{ID: action.ID, ActionType: action.ActionType, CardID: action.CardID,
-			DeliveryCount: action.DeliveryCount, MessageTemplate: action.MessageTemplate, DelaySeconds: action.DelaySeconds,
+			DeliveryCount: action.DeliveryCount, SingleGiftPerOrder: action.SingleGiftPerOrder, MessageTemplate: action.MessageTemplate, DelaySeconds: action.DelaySeconds,
 			ConfigJSON: action.ConfigJSON, Enabled: action.Enabled, SortOrder: action.SortOrder,
 			DeliveryTemplateID: action.DeliveryTemplateID, TemplateBindings: bindings,
 			CustomVariables: copyStringMap(action.CustomVariables)})

@@ -35,7 +35,7 @@ import { useRulesData } from '../hooks';
 import { filterAutomationIssues } from '../issueState';
 import { useRuleActions } from '../ruleActions';
 import type { AutomationTriggerType,ReplyRule,RulesProps,RulesTab } from '../types';
-import { accentClasses,accountLabel,actionSummary,adjustPriceTarget,buildReviewConfig,reviewLookbackHours,cardActionsForTrigger,isDeliveryCardReady,needsAllItemsConfirmation,statusPill,triggerMeta,triggerOrder,withAllItemsConfirmation } from '../utils';
+import { accentClasses,accountLabel,actionSummary,adjustPriceTarget,buildReviewConfig,reviewGiftWindowHours,reviewLookbackHours,cardActionsForTrigger,isDeliveryCardReady,needsAllItemsConfirmation,statusPill,triggerMeta,triggerOrder,withAllItemsConfirmation,withReviewGiftWindow } from '../utils';
 import { PageHeader } from '../../../../shared/ui/PageHeader';
 
 // Rules 是规则 feature 在旧页面目录下保留的兼容入口组件。
@@ -825,6 +825,26 @@ const Rules: React.FC<RulesProps> = ({ initialDeliveryTarget, onDeliveryTargetHa
                         </button>
                       </div>
 
+                      {currentTrigger === 'buyer_reviewed' && (
+                        <div className="mb-4 rounded-2xl border border-emerald-100 bg-emerald-50/60 px-4 py-3">
+                          <label className="block text-xs font-bold text-emerald-800 mb-2">付款后多少小时内评价才赠送（0 或不填 = 不限制）</label>
+                          <input
+                            type="number"
+                            min="0"
+                            max="8760"
+                            value={reviewGiftWindowHours(editingAutomationRule.config_json) || ''}
+                            onChange={/* 当前回调把评价赠品时间窗小时数写入规则配置。 */ event => setEditingAutomationRule({
+                              ...editingAutomationRule,
+                              config_json: withReviewGiftWindow(editingAutomationRule.config_json, Number(event.target.value) || 0),
+                            })}
+                            className="w-full ios-input px-3 py-2.5 rounded-lg"
+                            placeholder="例如：72"
+                            aria-label="评价赠品时间窗小时"
+                          />
+                          <p className="mt-2 text-xs leading-5 text-emerald-900/80">只比较本地记录的付款时间和评价时间；缺少付款时间事实或超出该窗口时不发送赠品，并在自动化审计中记录跳过原因。</p>
+                        </div>
+                      )}
+
                       <div className="space-y-3">
                         {displayVariants.map((variant, index) => (/* 当前回调处理集合中的单个元素。 */
                           <div
@@ -889,6 +909,20 @@ const Rules: React.FC<RulesProps> = ({ initialDeliveryTarget, onDeliveryTargetHa
                                 onChange={/* 当前回调处理用户交互或异步状态变化。 */ event => updateVariant(index, { delivery_count: Math.max(1, Number(event.target.value) || 1) })}
                                 className="w-full ios-input px-3 py-2.5 rounded-lg"
                               />
+                              {currentTrigger === 'buyer_reviewed' && (
+                                <label className="mt-2 flex items-start gap-2 text-xs text-gray-600 cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={variant.single_gift_per_order === true}
+                                    onChange={/* 当前回调切换评价赠品是否整单只发一份。 */ event => updateVariant(index, { single_gift_per_order: event.target.checked })}
+                                    className="mt-0.5 accent-brand"
+                                  />
+                                  <span>
+                                    多件只发一份
+                                    <span className="block text-[11px] text-gray-500">开启后买家一次购买多件也只发送上面的份数，不再乘以购买件数。</span>
+                                  </span>
+                                </label>
+                              )}
                             </div>
                             <div className="md:col-span-full flex flex-wrap items-center gap-3 rounded-xl bg-gray-50 px-3 py-2">
                               <label className="flex items-center gap-2 text-xs font-bold text-gray-600 cursor-pointer">

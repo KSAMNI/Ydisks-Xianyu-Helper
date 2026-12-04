@@ -507,9 +507,66 @@ func (c *Center) deferTaskWithError(ctx context.Context, task Task, dueAt int64,
 	})
 }
 
-// executeRule 将规则执行委托给运行协调器，保持 Center 的兼容调用入口。
+// executeRule 先执行评价赠品时间窗门禁，再把规则执行委托给运行协调器。
+// 时间窗不满足或无法验证时不发送赠品：没有既有运行时只写审计和日志，
+// 已经存在运行（延迟动作或恢复任务）时必须把该运行收口到终态，避免它一直停留在 running 被反复重试。
 func (c *Center) executeRule(ctx context.Context, task Task, rule db.AutomationRule) error {
+	// decision、gateErr 保存时间窗门禁判定结果和读取订单时间事实的错误。
+	decision, gateErr := c.reviewGiftWindowGate(ctx, task, rule)
+	if gateErr != nil {
+		return gateErr
+	}
+	if decision.Blocked {
+		if c.logger != nil {
+			c.logger.Info("评价赠品超出时间窗，未发送赠品", "account", task.AccountID, "order_id", task.OrderID,
+				"item_id", task.ItemID, "rule_id", rule.ID, "trigger", task.TriggerType, "reason", decision.Reason)
+		}
+		// runID 是延迟动作或恢复任务携带的既有运行标识。
+		if runID := taskAutomationRunID(task); runID > 0 {
+			return c.finishBlockedReviewGiftRun(ctx, task, runID, decision.Reason)
+		}
+		c.audit.skipped(ctx, task, decision.Reason)
+		return nil
+	}
 	return c.runs.executeRule(ctx, task, rule)
+}
+
+// finishBlockedReviewGiftRun 把被时间窗拦截的既有运行收口到终态。
+// 尚无外部副作用的运行直接取消；已经发送过赠品的运行转人工核对，由人工决定后续处理。
+func (c *Center) finishBlockedReviewGiftRun(ctx context.Context, task Task, runID int64, reason string) error {
+	if c == nil || c.store == nil || c.store.Automation == nil {
+		return nil
+	}
+	// run、err 保存待收口的运行快照与读取错误。
+	run, err := c.store.Automation.GetRun(ctx, runID)
+	if err != nil {
+		if errors.Is(err, db.ErrNotFound) {
+			return nil
+		}
+		return err
+	}
+	if run == nil || run.Status != "running" {
+		return nil
+	}
+	if run.SentCount == 0 && run.ActionCursor == 0 && !run.ActionStarted {
+		// finishErr 保存零进度运行收口为取消状态的错误；失败必须上抛，不能留下卡死运行。
+		if finishErr := c.store.Automation.FinishRun(ctx, run.ID, run.AttemptCount, "canceled", 0, reason); finishErr != nil {
+			return fmt.Errorf("取消超出时间窗的评价赠品运行: %w", finishErr)
+		}
+		c.audit.runFinished(ctx, task, run.RuleID, run.ID, db.AuditStatusCanceled, 0, reason)
+		return nil
+	}
+	// quarantineReason 说明运行已有赠品发送记录，必须人工核对后再决定是否继续。
+	quarantineReason := reason + "；已有赠品发送记录，已停止自动重放，请人工核对"
+	// quarantineCtx 保证人工核对状态在请求取消后仍能落库。
+	quarantineCtx, quarantineCancel := newAutomationRunCompensationContext(ctx)
+	defer quarantineCancel()
+	// quarantineErr 保存人工核对状态写入错误；失败必须上抛，不能留下卡死运行。
+	if quarantineErr := c.store.Automation.QuarantineRunResult(quarantineCtx, run.ID, run.AttemptCount, run.SentCount, quarantineReason); quarantineErr != nil {
+		return fmt.Errorf("保存评价赠品人工核对状态失败: %w", quarantineErr)
+	}
+	c.audit.runFinished(ctx, task, run.RuleID, run.ID, db.AuditStatusNeedsReview, run.SentCount, quarantineReason)
+	return nil
 }
 
 // executeRunActions 将动作执行委托给运行协调器，保持手动发货等调用方的兼容入口。

@@ -265,6 +265,8 @@ export interface AutomationAction {
   card_name?: string;
   /** 本次发放数量。 */
   delivery_count?: number;
+  /** 评价赠品专用：为 true 时一个订单只发送一份赠品，忽略购买件数。 */
+  single_gift_per_order?: boolean;
   /** 文本消息模板。 */
   message_template?: string;
   /** 动作延迟秒数。 */
@@ -303,6 +305,8 @@ export interface ShippingVariant {
   card_type?: Card['type'];
   /** 变体发放数量。 */
   delivery_count: number;
+  /** 评价赠品专用：为 true 时一个订单只发送一份赠品，忽略购买件数。 */
+  single_gift_per_order?: boolean;
   /** 变体是否启用。 */
   enabled: boolean;
   /** 是否覆盖动作级延迟。 */

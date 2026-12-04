@@ -61,6 +61,8 @@ type ActionDraft struct {
 	CardID int64
 	// DeliveryCount 是动作发送数量。
 	DeliveryCount int
+	// SingleGiftPerOrder 表示评价赠品动作在订单购买多件时也只发送一次；仅评价赠品规则允许开启。
+	SingleGiftPerOrder bool
 	// MessageTemplate 是发送文本动作的文案。
 	MessageTemplate string
 	// DelaySeconds 是动作执行前的延迟秒数。
@@ -133,6 +135,8 @@ type ActionInput struct {
 	CardID int64
 	// DeliveryCount 是动作发送数量。
 	DeliveryCount int
+	// SingleGiftPerOrder 表示评价赠品动作只按订单发送一次，忽略购买件数；仅评价赠品规则允许开启。
+	SingleGiftPerOrder bool
 	// MessageTemplate 是发送文本动作的文案。
 	MessageTemplate string
 	// DelaySeconds 是动作执行前的延迟秒数。
@@ -193,6 +197,8 @@ type Action struct {
 	CardName string
 	// DeliveryCount 是动作发送数量。
 	DeliveryCount int
+	// SingleGiftPerOrder 表示评价赠品动作只按订单发送一次，忽略购买件数；仅评价赠品规则允许开启。
+	SingleGiftPerOrder bool
 	// MessageTemplate 是发送文本文案。
 	MessageTemplate string
 	// DelaySeconds 是动作延迟秒数。
@@ -411,6 +417,10 @@ func (s *RuleService) normalize(ctx context.Context, userID int64, draft RuleDra
 	if !isJSONObject(draft.ConfigJSON) {
 		return RuleInput{}, errors.New("规则配置必须是 JSON 对象")
 	}
+	// windowErr 保存评价赠品时间窗配置校验错误；该配置只允许出现在评价赠品规则上。
+	if windowErr := validateReviewGiftWindowConfig(draft.TriggerType, draft.ConfigJSON); windowErr != nil {
+		return RuleInput{}, windowErr
+	}
 	if len(draft.Actions) == 0 {
 		return RuleInput{}, errors.New("至少需要一个自动化动作")
 	}
@@ -532,6 +542,10 @@ func (s *RuleService) normalizeDraftActions(ctx context.Context, userID int64, t
 		default:
 			return nil, flags, errors.New("不支持的动作类型")
 		}
+		// SingleGiftPerOrder 只在评价赠品规则中有意义：其他触发类型开启会被执行层忽略，必须在写入前拒绝而不是静默失效。
+		if draftAction.SingleGiftPerOrder && triggerType != TriggerBuyerReviewed {
+			return nil, flags, errors.New("多件只发一份仅适用于评价后发送赠品规则")
+		}
 		if draftAction.DeliveryCount <= 0 {
 			draftAction.DeliveryCount = 1
 		}
@@ -549,7 +563,7 @@ func (s *RuleService) normalizeDraftActions(ctx context.Context, userID int64, t
 			draftAction.ConfigJSON, _ = withCustomVariables(draftAction.ConfigJSON, draftAction.CustomVariables)
 		}
 		actions = append(actions, ActionInput{ID: draftAction.ID, ActionType: draftAction.ActionType, CardID: draftAction.CardID,
-			DeliveryCount: draftAction.DeliveryCount, MessageTemplate: draftAction.MessageTemplate,
+			DeliveryCount: draftAction.DeliveryCount, SingleGiftPerOrder: draftAction.SingleGiftPerOrder, MessageTemplate: draftAction.MessageTemplate,
 			DelaySeconds: draftAction.DelaySeconds, ConfigJSON: draftAction.ConfigJSON, Enabled: enabled,
 			SortOrder: firstRuleNonZero(draftAction.SortOrder, index+1), DeliveryTemplateID: draftAction.DeliveryTemplateID,
 			TemplateBindings: append([]TemplateBinding(nil), draftAction.TemplateBindings...),
@@ -767,6 +781,37 @@ func validateAdjustPriceConfig(configJSON string) error {
 	}
 	if cents <= 0 || cents > 100000000 {
 		return errors.New("目标价格必须在 0.01 到 1000000 元之间")
+	}
+	return nil
+}
+
+// reviewGiftWindowMaxHours 是评价赠品时间窗允许配置的最大小时数（一年），与规则页输入上限一致。
+const reviewGiftWindowMaxHours = 8760
+
+// validateReviewGiftWindowConfig 校验评价赠品时间窗配置：只允许评价赠品规则使用，
+// 且必须是 0 到 8760 之间的整数小时；0 或省略表示不限制。
+func validateReviewGiftWindowConfig(triggerType, configJSON string) error {
+	// cfg 保存规则配置中与评价赠品时间窗相关的原始值。
+	var cfg struct {
+		// ReviewGiftMaxHours 是付款到买家评价允许的最大小时数。
+		ReviewGiftMaxHours json.RawMessage `json:"review_gift_max_hours"`
+	}
+	if json.Unmarshal([]byte(configJSON), &cfg) != nil {
+		return errors.New("规则配置必须是 JSON 对象")
+	}
+	if len(cfg.ReviewGiftMaxHours) == 0 || string(cfg.ReviewGiftMaxHours) == "null" {
+		return nil
+	}
+	// hours 是解析后的时间窗小时数。
+	var hours int
+	if json.Unmarshal(cfg.ReviewGiftMaxHours, &hours) != nil {
+		return errors.New("评价赠品时间窗必须是整数小时")
+	}
+	if hours < 0 || hours > reviewGiftWindowMaxHours {
+		return errors.New("评价赠品时间窗必须在 0 到 8760 小时之间")
+	}
+	if hours > 0 && triggerType != TriggerBuyerReviewed {
+		return errors.New("评价赠品时间窗仅适用于评价后发送赠品规则")
 	}
 	return nil
 }
