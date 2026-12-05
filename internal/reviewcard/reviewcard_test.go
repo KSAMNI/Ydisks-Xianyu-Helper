@@ -1,7 +1,6 @@
 package reviewcard
 
 import (
-	"encoding/json"
 	"testing"
 )
 
@@ -139,19 +138,22 @@ func TestFromRawHistoryContent(t *testing.T) {
 	}
 }
 
-// TestFromRawDepthLimit 验证异常深度的报文不会无限递归，仍返回稳定结果。
+// TestFromRawDepthLimit 验证异常深度的报文不会无限递归，且超过解析上限后不再识别业务键。
 func TestFromRawDepthLimit(t *testing.T) {
-	// nested 是从内向外构造的深层对象链。
+	// nested 是从内向外构造的深层对象链；每层只增加一个字段，避免字符串重复转义造成指数增长。
 	nested := map[string]any{"updateKey": "chat:order:12:BUYER_RATE_DONE_SELLER:26"}
-	// depth 是当前构造层数，超过解析上限后业务键不应再被找到。
-	for depth := 0; depth < 30; depth++ {
-		// encoded、err 是当前层嵌套报文的编码结果与错误；测试样本固定可编码。
-		encoded, err := json.Marshal(nested)
-		if err != nil {
-			t.Fatalf("构造深层报文失败: %v", err)
-		}
-		nested = map[string]any{"payload": string(encoded)}
+	// depth 是当前构造层数；超过解析上限后业务键不应再被找到。
+	for depth := 0; depth < 40; depth++ {
+		nested = map[string]any{"payload": nested}
 	}
-	// stage 是深层报文的分类结果；不 panic 即为满足约束。
-	_ = FromRaw(nested)
+	// stage 是深层报文的分类结果；深度超限时必须按非评价处理且不 panic。
+	stage := FromRaw(nested)
+	if stage.IsReview {
+		t.Fatalf("超过解析深度的报文不应被识别为评价卡片: %+v", stage)
+	}
+	// shallow 是深度在限制内的同类报文，必须仍能识别出评价方。
+	shallow := map[string]any{"payload": map[string]any{"updateKey": "chat:order:12:BUYER_RATE_DONE_SELLER:26"}}
+	if got := FromRaw(shallow); !got.IsReview || got.Actor != ActorBoth {
+		t.Fatalf("限制内的报文应被识别: %+v", got)
+	}
 }

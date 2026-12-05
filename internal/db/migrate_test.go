@@ -198,9 +198,9 @@ func TestMigrate_ExistingAutomationRunsReceiveEmptyDeliveryProof(t *testing.T) {
 	if enabledAutoConsign != 1 || disabledAutoConsign != 0 {
 		t.Fatalf("迁移回填 auto_consign 错误: enabled=%d disabled=%d", enabledAutoConsign, disabledAutoConsign)
 	}
-	// finalVersion、versionErr 验证升级已包含独立自动免拼、砍价阶段、资源中心图片、商品默认回复、订单自动化停止与订单卖家评价事实迁移，不能仅证明旧 delivery_proof 列存在。
+	// finalVersion、versionErr 验证升级已包含独立自动免拼、砍价阶段、资源中心图片、商品默认回复、订单自动化停止、订单卖家评价事实与评价事实分类迁移，不能仅证明旧 delivery_proof 列存在。
 	finalVersion, versionErr := goose.GetDBVersion(rawDB)
-	if versionErr != nil || finalVersion != 66 {
+	if versionErr != nil || finalVersion != 67 {
 		t.Fatalf("final migration version=%d err=%v", finalVersion, versionErr)
 	}
 	if !tableExists(t, rawDB, "order_ownership_repairs") {
@@ -288,8 +288,8 @@ func TestMigrate_UpgradesDatabaseWithMainChatVersions(t *testing.T) {
 	if versionErr != nil {
 		t.Fatalf("read final migration version: %v", versionErr)
 	}
-	if finalVersion != 66 {
-		t.Fatalf("final migration version=%d, want 66", finalVersion)
+	if finalVersion != 67 {
+		t.Fatalf("final migration version=%d, want 67", finalVersion)
 	}
 	if !columnExists(t, rawDB, "keywords", "keyword_expressions") || !columnExists(t, rawDB, "keywords", "match_type") {
 		t.Fatal("keywords should include expression collection and match type columns")
@@ -442,9 +442,9 @@ func TestLatestMigrationsDownUpSQLite(t *testing.T) {
 			t.Fatalf("column missing after re-up: %s.%s", c.table, c.col)
 		}
 	}
-	// finalVersion、versionErr 验证完整回滚后重新升级仍到达最新迁移 00066。
+	// finalVersion、versionErr 验证完整回滚后重新升级仍到达最新迁移 00067。
 	finalVersion, versionErr := goose.GetDBVersion(d)
-	if versionErr != nil || finalVersion != 66 {
+	if versionErr != nil || finalVersion != 67 {
 		t.Fatalf("final migration version=%d err=%v", finalVersion, versionErr)
 	}
 	// val 用于本次流程后续判断的val
