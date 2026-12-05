@@ -58,6 +58,13 @@ func (r eventFactRecorder) record(ctx context.Context, task Task) error {
 		err := r.store.Automation.MarkOrderEventTime(ctx, task.OrderID, "buyer_reviewed_at"); err != nil {
 			return fmt.Errorf("记录买家评价时间: %w", err)
 		}
+		// “确认收货时顺带评价”卡片同时代表订单完成，补写完成时间，避免求评价扫描漏掉这类订单。
+		if task.OrderStatus == "completed" {
+			// completedErr 保存订单完成时间写入错误。
+			if completedErr := r.store.Automation.MarkOrderEventTime(ctx, task.OrderID, "completed_at"); completedErr != nil {
+				return fmt.Errorf("记录订单完成时间: %w", completedErr)
+			}
+		}
 	case TriggerOrderCompleted:
 		if // err 保存买家确认收货后订单完成时间写入错误。
 		err := r.store.Automation.MarkOrderEventTime(ctx, task.OrderID, "completed_at"); err != nil {

@@ -99,13 +99,14 @@ func TestIsBuyerReviewedEvent_RoleDefense(t *testing.T) {
 		{role: "seller", key: "chat:order:10:BUYER_RATE_SELLER:26", want: true},
 		{role: "seller", key: "chat:order:10:buyer_rate_seller:26", want: true},
 		{role: "", key: "chat:order:10:BUYER_RATE_SELLER:26", want: true},
+		{role: "seller", key: "chat:order:12:BUYER_RATE_DONE_SELLER:26", want: true},
+		{role: "", key: "chat:order:12:BUYER_RATE_DONE_SELLER:26", want: true},
 		{role: "seller", key: "chat:order:11:SELLER_RATE_SELLER:26", want: false},
 		{role: "", key: "chat:order:11:SELLER_RATE_SELLER:26", want: false},
-		{role: "seller", key: "chat:order:12:BUYER_RATE_DONE_SELLER:26", want: false},
 		{role: "seller", key: "chat:order:11:SELLER_RATE_BUYER:26", want: false},
 		{role: "seller", key: "", want: false},
 		{role: "buyer", key: "chat:order:10:BUYER_RATE_SELLER:26", want: false},
-		{role: "buyer", key: "chat:order:11:SELLER_RATE_SELLER:26", want: false},
+		{role: "buyer", key: "chat:order:12:BUYER_RATE_DONE_SELLER:26", want: false},
 	}
 	for /* testCase 是当前待验证的角色与业务键组合。 */ _, testCase := range cases {
 		if isBuyerReviewedEvent(rawFields{orderRole: testCase.role, updateKey: testCase.key, text: "[我完成了评价]", redReminder: "有新交易评价"}) != testCase.want {

@@ -74,6 +74,30 @@ func TestExtractTaskFromWS_IgnoresSellerRateCard(t *testing.T) {
 	}
 }
 
+// TestExtractTaskFromWS_BuyerReviewedDoneCard 验证“完成互评_卖家”卡片可作为买家评价的兜底触发信号。
+// 平台漏推 BUYER_RATE_SELLER 时，该卡片只在双方都评价后出现，因此能证明买家确实评价过。
+func TestExtractTaskFromWS_BuyerReviewedDoneCard(t *testing.T) {
+	// raw 保存 stage 12 的互评完成卡片：taskName=完成互评_卖家，业务键为 BUYER_RATE_DONE_SELLER。
+	raw := mustMap(t, `{
+	  "1": {
+	    "2": "68184570992@goofish",
+	    "10": {
+	      "bizTag": "{\"taskName\":\"完成互评_卖家\"}",
+	      "detailNotice": "[我完成了评价]",
+	      "reminderContent": "[我完成了评价]",
+	      "senderUserId": "2200600051291",
+	      "reminderUrl": "fleamarket://message_chat?itemId=1088769504041&peerUserId=2200600051291&sid=68184570992",
+	      "extJson": "{\"updateKey\":\"68184570992:5127893784039037547:12:BUYER_RATE_DONE_SELLER:26\",\"contentType\":\"26\"}"
+	    }
+	  }
+	}`)
+	// task 保存该卡片解析出的自动化任务。
+	task := ExtractTaskFromWS("acc1", "cookie", raw)
+	if task == nil || task.TriggerType != TriggerBuyerReviewed || task.OrderID != "5127893784039037547" || task.ChatID != "68184570992" {
+		t.Fatalf("互评完成卡片应解析为买家评价事件: %+v", task)
+	}
+}
+
 // TestExtractTaskFromWS_BuyerReviewedIgnoresBuyerCopyVariant 验证买家侧副本 SELLER_RATE_BUYER 不会被当成卖家评价。
 func TestExtractTaskFromWS_BuyerReviewedIgnoresBuyerCopyVariant(t *testing.T) {
 	// raw 保存买家侧副本卡片：跳转链接声明 role=buyer，业务键为 SELLER_RATE_BUYER。
@@ -114,11 +138,9 @@ func TestExtractTaskFromWS_OrderCompleted(t *testing.T) {
 	}
 }
 
-// TestExtractTaskFromWS_OrderCompletedUsesOrderIDFromBusinessCodeKey 回归验证确认收货卡片使用
-// 「订单:阶段码:业务键:序号」更新键时必须记录真实订单，而不能把短数字阶段码写成伪订单。
-// 平台的确认收货带评价卡片只在该更新键中携带订单号，历史缺陷会让这些确认收货事件全部落到
-// 同一个伪订单上（线上实测 69 个报文、55 个真实订单），真实订单拿不到完成时间，自动评价
-// 因此永远没有候选。
+// TestExtractTaskFromWS_ConfirmWithReviewUsesOrderIDFromBusinessCodeKey 回归验证“确认收货带评价”卡片使用
+// 「订单:阶段码:业务键:序号」更新键时必须记录真实订单，而不能把短数字阶段码写成伪订单；
+// 该卡片同时是买家评价事实，必须进入评价分支（否则这些订单的赠品永不触发），并携带订单完成状态。
 func TestExtractTaskFromWS_OrderCompletedUsesOrderIDFromBusinessCodeKey(t *testing.T) {
 	// raw 保存仅在 updateKey 中携带订单号、contentType=25 的卖家侧确认收货系统卡片。
 	raw := mustMap(t, `{
@@ -130,10 +152,10 @@ func TestExtractTaskFromWS_OrderCompletedUsesOrderIDFromBusinessCodeKey(t *testi
 	    "extJson":"{\"msgArg1\":\"MsgCard\",\"updateKey\":\"3310145690545023995:20:BUYER_CONFIRM_RATE_SELLER:74\",\"messageId\":\"28c26984b0fa482a9650b377ffe21522\",\"contentType\":\"25\"}"
 	  }}
 	}`)
-	// task 保存从确认收货系统卡片解析出的本地订单事实任务。
+	// task 保存从“确认收货带评价”卡片解析出的买家评价任务。
 	task := ExtractTaskFromWS("acc1", "cookie", raw)
-	if task == nil || task.TriggerType != TriggerOrderCompleted || task.OrderStatus != "completed" {
-		t.Fatalf("确认收货任务解析错误: %+v", task)
+	if task == nil || task.TriggerType != TriggerBuyerReviewed || task.OrderStatus != "completed" {
+		t.Fatalf("确认收货带评价卡片应解析为买家评价任务: %+v", task)
 	}
 	// task.OrderID 必须是更新键第一段的真实订单号，而不是第二段的业务阶段码。
 	if task.OrderID != "3310145690545023995" {

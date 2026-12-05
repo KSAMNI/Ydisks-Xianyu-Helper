@@ -147,6 +147,10 @@ func ExtractTaskFromWS(accountID, cookieStr string, raw map[string]any) *Task {
 		task.OrderStatus = "completed"
 	case isBuyerReviewedEvent(f):
 		task.TriggerType = TriggerBuyerReviewed
+		// 确认收货时顺带评价的卡片同时代表订单完成事实，补齐状态以免求评价扫描漏单。
+		if isConfirmWithReviewEvent(f) {
+			task.OrderStatus = "completed"
+		}
 	default:
 		return nil
 	}
@@ -567,9 +571,13 @@ func isOrderCompletedEvent(f rawFields) bool {
 	if f.orderRole == "buyer" || !isSystemEvent(f) || strings.TrimSpace(f.contentType) != "25" {
 		return false
 	}
+	// “确认收货时顺带评价”的卡片同时是买家评价事实，必须交给评价分支处理，否则该订单的赠品永不触发。
+	if isConfirmWithReviewEvent(f) {
+		return false
+	}
 	// message 汇总平台卡片展示字段，只接受确认收货后的固定评价提醒，避免把普通评价文案误记为订单完成。
 	message := strings.Join([]string{f.text, f.redReminder, f.reminderNotice, f.title, f.detail, f.taskName, f.cardTitle}, "\n")
-	return strings.Contains(message, "快给ta一个评价吧") || strings.Contains(message, "买家已确认收货")
+	return strings.Contains(message, "快给ta一个评价吧") || strings.Contains(message, "买家已确认收货") || strings.Contains(message, "买家确认收货")
 }
 
 // isPriceModifiedEvent 判断卖家改价后的确认卡片，避免它沿用“等待买家付款”文案时被重复识别为拍下事件。
@@ -585,17 +593,25 @@ func isBuyerReviewedEvent(f rawFields) bool {
 	if f.orderRole == "buyer" {
 		return false
 	}
-	// 闲鱼评价样本：
-	//   redReminder=有新交易评价
-	//   reminderContent=[我完成了评价]
-	//   updateKey=chat_id:order_id:10:BUYER_RATE_SELLER:26
-	// 只有 BUYER_RATE_SELLER 表示“买家评价了卖家”。
-	// SELLER_RATE_SELLER（stage 11）是本账号作为卖家评价买家时产生的系统卡片，
-	// 与自动评价任务一一对应；把它当买家评价会在我方自动评价后误发赠品，必须排除。
-	// 买家侧副本使用 SELLER_RATE_BUYER，同样不能触发。
-	// 展示文案会因客户端版本、同一买家重复购买等场景变化，不能把中文文案作为必要条件。
+	// upperKey 是统一大写后的评价业务键，避免平台大小写差异漏判。
 	upperKey := strings.ToUpper(f.updateKey)
-	return strings.Contains(upperKey, "BUYER_RATE_SELLER")
+	// 可靠的买家评价业务键有三种：
+	//   BUYER_RATE_SELLER          —— 平台单独推送的买家评价卖家卡片（stage 10，contentType 26）。
+	//   BUYER_CONFIRM_RATE_SELLER  —— 买家“确认收货时顺带评价”的卡片（contentType 25，taskName=确认收货带评价_卖家，
+	//                                 文案“快给ta一个评价吧～”）；该卡片同时是订单完成事实，必须按买家评价处理，
+	//                                 否则这类订单的评价会被当成“订单完成”吞掉，赠品永不触发。
+	//   BUYER_RATE_DONE_SELLER     —— 双方完成互评卡片（stage 12）；只在双方都评价后出现，作为兜底信号。
+	// SELLER_RATE_SELLER（stage 11）是我方作为卖家评价买家时产生的卡片，单独出现不能证明买家评价过；
+	// 它不包含上面三个键，因此不会被误判。买家侧副本 SELLER_RATE_BUYER 同理。
+	// 展示文案会因客户端版本、同一买家重复购买等场景变化，不能把中文文案作为必要条件。
+	return strings.Contains(upperKey, "BUYER_RATE_SELLER") ||
+		strings.Contains(upperKey, "BUYER_CONFIRM_RATE_SELLER") ||
+		strings.Contains(upperKey, "BUYER_RATE_DONE_SELLER")
+}
+
+// isConfirmWithReviewEvent 判断当前评价卡片是否为“买家确认收货时顺带评价”，该卡片同时代表订单完成事实。
+func isConfirmWithReviewEvent(f rawFields) bool {
+	return strings.Contains(strings.ToUpper(f.updateKey), "BUYER_CONFIRM_RATE_SELLER")
 }
 
 // extFields 封装ext字段列表业务协调。
