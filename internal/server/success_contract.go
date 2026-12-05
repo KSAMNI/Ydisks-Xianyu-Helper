@@ -151,6 +151,10 @@ type chatMessageDTO struct {
 	ReadAt int64 `json:"read_at"`
 	// SentAt 是消息发送时间的 Unix 秒。
 	SentAt int64 `json:"sent_at"`
+	// ReviewActor 是评价系统卡片中完成评价的一方：buyer、seller、both；非评价卡片为空字符串。
+	ReviewActor string `json:"review_actor"`
+	// ReviewStage 是评价系统卡片命中的平台业务键，例如 BUYER_RATE_SELLER；非评价卡片为空字符串。
+	ReviewStage string `json:"review_stage"`
 }
 
 // newChatMessageDTOFromApplication 将聊天应用层发送结果转换为 HTTP DTO，避免响应引用数据库模型。
@@ -164,6 +168,7 @@ func newChatMessageDTOFromApplication(message *chatapp.Message) chatMessageDTO {
 		SenderID: message.SenderID, SenderName: message.SenderName,
 		MessageType: message.MessageType, Content: message.Content, MediaDuration: message.MediaDuration,
 		Status: message.Status, ReadStatus: message.ReadStatus, ReadAt: message.ReadAt, SentAt: message.SentAt,
+		ReviewActor: message.ReviewActor, ReviewStage: message.ReviewStage,
 	}
 }
 
@@ -178,6 +183,7 @@ func newChatMessageDTOsFromApplication(messages []chatapp.Message) []chatMessage
 			MessageKey: message.MessageKey, Direction: message.Direction, SenderID: message.SenderID,
 			SenderName: message.SenderName, MessageType: message.MessageType, Content: message.Content, MediaDuration: message.MediaDuration,
 			Status: message.Status, ReadStatus: message.ReadStatus, ReadAt: message.ReadAt, SentAt: message.SentAt,
+			ReviewActor: message.ReviewActor, ReviewStage: message.ReviewStage,
 		})
 	}
 	return result

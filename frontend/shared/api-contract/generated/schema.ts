@@ -3446,6 +3446,8 @@ export interface components {
             read_status?: number;
             read_at?: number;
             sent_at: number;
+            review_actor?: string;
+            review_stage?: string;
         };
         ChatSessionPage: {
             sessions: components["schemas"]["ChatSession"][];

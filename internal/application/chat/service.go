@@ -62,6 +62,10 @@ type Message struct {
 	ReadAt int64
 	// SentAt 是消息发送时间的 Unix 毫秒时间戳，与平台消息时间及本地清空截止线使用同一单位。
 	SentAt int64
+	// ReviewActor 是评价系统卡片中完成评价的一方：buyer、seller、both；非评价卡片为空。
+	ReviewActor string
+	// ReviewStage 是评价系统卡片命中的平台业务键，例如 BUYER_RATE_SELLER；非评价卡片为空。
+	ReviewStage string
 }
 
 // Session 是聊天历史用例使用的会话摘要，不包含 Cookie 或其他秘密。

@@ -135,6 +135,7 @@ func chatApplicationMessage(message *db.ChatMessage) chatapp.Message {
 		Direction: message.Direction, SenderID: message.SenderID, SenderName: message.SenderName,
 		MessageType: message.MessageType, Content: message.Content, MediaDuration: message.MediaDuration, Status: message.Status,
 		ReadStatus: message.ReadStatus, ReadAt: message.ReadAt, SentAt: message.SentAt,
+		ReviewActor: message.ReviewActor, ReviewStage: message.ReviewStage,
 	}
 }
 

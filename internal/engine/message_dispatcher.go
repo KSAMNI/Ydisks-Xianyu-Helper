@@ -188,6 +188,12 @@ func (d *messageDispatcher) handleMessageContext(ctx context.Context, decrypted 
 		}
 		return
 	}
+	// 评价系统卡片先入库为可展示的聊天卡片并记录“谁完成了评价”，再交给自动化中心。
+	// 该分支必须在通用系统事件分支之前，否则评价卡片会被当成普通系统事件而丢失评价方向。
+	if review := automation.ClassifyReviewCard(decrypted); review.IsReview {
+		d.handleReviewCard(ctx, decrypted, review, observedAt)
+		return
+	}
 	// 系统卡片和平台通知优先进入自动化中心，永远不进入 AI 回复范围。
 	if task := automation.ExtractTaskFromWS(d.cookieID, d.currentCookie(), decrypted); task != nil {
 		ctx = logging.With(ctx, slog.String("order_id", task.OrderID), slog.String("trigger", task.TriggerType))

@@ -14,6 +14,8 @@ import (
 	"strings"
 
 	"xianyu-go/internal/db"
+	// reviewcard 是评价卡片分类的唯一事实来源，与聊天入库和前端展示共用同一判定。
+	"xianyu-go/internal/reviewcard"
 )
 
 // TriggerOrderPaid 用于本次流程后续判断的Trigger订单Paid
@@ -589,29 +591,27 @@ func isPriceModifiedEvent(f rawFields) bool {
 
 // isBuyerReviewedEvent 根据 f 的接收方角色和评价业务键返回是否为卖家收到的买家评价，不产生副作用。
 // 保留函数级 buyer 防御，避免内部调用绕过 WS 统一入口；无角色的合法旧版卖家评价继续兼容。
+// 评价方向统一由 reviewcard 分类器判定：只有买家完成评价（含确认收货时顺带评价）与双方互评才进入赠品分支，
+// 本账号评价买家（自动评价）与买家侧副本都不得触发。
 func isBuyerReviewedEvent(f rawFields) bool {
 	if f.orderRole == "buyer" {
 		return false
 	}
-	// upperKey 是统一大写后的评价业务键，避免平台大小写差异漏判。
-	upperKey := strings.ToUpper(f.updateKey)
-	// 可靠的买家评价业务键有三种：
-	//   BUYER_RATE_SELLER          —— 平台单独推送的买家评价卖家卡片（stage 10，contentType 26）。
-	//   BUYER_CONFIRM_RATE_SELLER  —— 买家“确认收货时顺带评价”的卡片（contentType 25，taskName=确认收货带评价_卖家，
-	//                                 文案“快给ta一个评价吧～”）；该卡片同时是订单完成事实，必须按买家评价处理，
-	//                                 否则这类订单的评价会被当成“订单完成”吞掉，赠品永不触发。
-	//   BUYER_RATE_DONE_SELLER     —— 双方完成互评卡片（stage 12）；只在双方都评价后出现，作为兜底信号。
-	// SELLER_RATE_SELLER（stage 11）是我方作为卖家评价买家时产生的卡片，单独出现不能证明买家评价过；
-	// 它不包含上面三个键，因此不会被误判。买家侧副本 SELLER_RATE_BUYER 同理。
-	// 展示文案会因客户端版本、同一买家重复购买等场景变化，不能把中文文案作为必要条件。
-	return strings.Contains(upperKey, "BUYER_RATE_SELLER") ||
-		strings.Contains(upperKey, "BUYER_CONFIRM_RATE_SELLER") ||
-		strings.Contains(upperKey, "BUYER_RATE_DONE_SELLER")
+	return reviewcard.Classify(f.updateKey, f.taskName).TriggersBuyerGift()
+}
+
+// ClassifyReviewCard 返回平台原始报文的评价分类，供引擎在聊天卡片入库与评价事实记录时复用。
+// raw 是解密后的完整报文；返回 IsReview 为 false 表示该报文不是评价卡片。
+func ClassifyReviewCard(raw map[string]any) reviewcard.Stage {
+	return reviewcard.FromRaw(raw)
 }
 
 // isConfirmWithReviewEvent 判断当前评价卡片是否为“买家确认收货时顺带评价”，该卡片同时代表订单完成事实。
+// 业务键缺失时由平台任务名“确认收货带评价_卖家”兜底，避免该卡片被当成纯订单完成而吞掉评价事实。
 func isConfirmWithReviewEvent(f rawFields) bool {
-	return strings.Contains(strings.ToUpper(f.updateKey), "BUYER_CONFIRM_RATE_SELLER")
+	// stage 是当前卡片的评价分类结果，ConfirmWithReceipt 为真即代表确认收货与评价同时发生。
+	stage := reviewcard.Classify(f.updateKey, f.taskName)
+	return stage.IsReview && stage.ConfirmWithReceipt
 }
 
 // extFields 封装ext字段列表业务协调。

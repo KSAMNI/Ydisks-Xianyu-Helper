@@ -155,6 +155,10 @@ type ChatMessage struct {
 	// ObservedAt 是 WebSocket 分发器首次接纳消息的 Unix 毫秒时间，防抖期间保持不变，用于和本地会话删除排序。
 	ObservedAt int64
 	Raw        map[string]any // 解密后的完整消息
+	// ReviewActor 是评价系统卡片中完成评价的一方：buyer、seller、both；非评价卡片为空。
+	ReviewActor string
+	// ReviewStage 是评价系统卡片命中的平台业务键，例如 BUYER_RATE_SELLER；非评价卡片为空。
+	ReviewStage string
 }
 
 // OutgoingChatMessage 是账号 WebSocket 接受或回显的一条非敏感出站消息摘要。

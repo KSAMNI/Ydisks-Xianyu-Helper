@@ -38,6 +38,7 @@ func (a *Adapter) HandleChatMessage(ctx context.Context, message engine.ChatMess
 	stored, inserted, err := a.chat.RecordIncoming(ctx, chat.Incoming{
 		AccountID: message.AccountID, AccountUserID: protocol.TransCookies(message.CookieStr)["unb"], ChatID: message.ChatID, BuyerID: message.SenderUserID,
 		BuyerName: message.SenderName, Text: message.Text, MessageID: message.MessageID, ItemID: message.ItemID, ObservedAt: message.ObservedAt, Raw: message.Raw,
+		ReviewActor: message.ReviewActor, ReviewStage: message.ReviewStage,
 	})
 	if stored != nil {
 		a.logger.Debug("实时聊天消息已入库", "account", message.AccountID, "chat_id", message.ChatID,

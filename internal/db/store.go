@@ -49,7 +49,9 @@ type Store struct {
 	// SecurityAudit 保存敏感配置访问审计记录。
 	SecurityAudit *SecurityAuditLogs
 	Chats         *ChatStore
-	AccountTasks  *AccountTaskStore
+	// OrderReviewFacts 保存评价系统卡片的分类事实，用于明确“谁完成了评价”，不含任何凭证。
+	OrderReviewFacts *OrderReviewFacts
+	AccountTasks     *AccountTaskStore
 	// ImageAssets 保存资源中心图片的元数据仓储，磁盘文件由应用层存储端口管理。
 	ImageAssets *ImageAssets
 	Admin       *AdminQueries
@@ -117,11 +119,13 @@ func NewStore(db *sql.DB, dialect Dialect) *Store {
 		RiskLogs:          &RiskControlLogs{DB: db, Dialect: dialect},
 		SecurityAudit:     &SecurityAuditLogs{DB: db},
 		Chats:             &ChatStore{DB: db, Dialect: dialect},
-		AccountTasks:      &AccountTaskStore{DB: db, Dialect: dialect},
-		ImageAssets:       &ImageAssets{DB: db, Dialect: dialect},
-		Admin:             &AdminQueries{DB: db},
-		Analytics:         &AnalyticsQueries{DB: db},
-		credentialLocks:   make(map[string]*credentialLockEntry),
+		// OrderReviewFacts 与聊天仓储共用同一连接池与方言，保证评价事实与聊天卡片写入一致。
+		OrderReviewFacts: &OrderReviewFacts{DB: db, Dialect: dialect},
+		AccountTasks:     &AccountTaskStore{DB: db, Dialect: dialect},
+		ImageAssets:      &ImageAssets{DB: db, Dialect: dialect},
+		Admin:            &AdminQueries{DB: db},
+		Analytics:        &AnalyticsQueries{DB: db},
+		credentialLocks:  make(map[string]*credentialLockEntry),
 	}
 }
 

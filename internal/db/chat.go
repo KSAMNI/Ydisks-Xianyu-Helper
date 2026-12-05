@@ -73,6 +73,10 @@ type ChatMessage struct {
 	SenderID    string `json:"sender_id"`
 	SenderName  string `json:"sender_name"`
 	MessageType string `json:"message_type"`
+	// ReviewActor 是评价系统卡片中完成评价的一方：buyer、seller、both；非评价卡片为空。
+	ReviewActor string `json:"review_actor"`
+	// ReviewStage 是评价系统卡片命中的平台业务键，例如 BUYER_RATE_SELLER；非评价卡片为空。
+	ReviewStage string `json:"review_stage"`
 	Content     string `json:"content"`
 	// MediaDuration 是平台语音消息提供的秒级时长，非语音或缺失时为零。
 	MediaDuration int64  `json:"media_duration"`
@@ -457,12 +461,13 @@ func (s *ChatStore) SaveMessage(ctx context.Context, session ChatSession, messag
 	prefix := dialectInsertIgnorePrefix(s.Dialect)
 	// query 保存带已读字段的幂等插入 SQL，三方言冲突时保持同一列顺序。
 	query := prefix + ` INTO chat_messages
-		(cookie_id,chat_id,message_key,direction,sender_id,sender_name,message_type,content,media_duration,status,read_status,read_at,sent_at,created_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)` + dialectInsertIgnore(s.Dialect, []string{"cookie_id", "message_key"})
+		(cookie_id,chat_id,message_key,direction,sender_id,sender_name,message_type,content,media_duration,status,read_status,read_at,sent_at,created_at,review_actor,review_stage)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)` + dialectInsertIgnore(s.Dialect, []string{"cookie_id", "message_key"})
 	// res、err 保存插入结果及执行错误，用于判断是否更新会话摘要。
 	res, err := tx.ExecContext(ctx, query, message.CookieID, message.ChatID, message.MessageKey,
 		message.Direction, message.SenderID, message.SenderName, message.MessageType, message.Content, message.MediaDuration,
-		message.Status, message.ReadStatus, message.ReadAt, message.SentAt, now)
+		message.Status, message.ReadStatus, message.ReadAt, message.SentAt, now,
+		strings.TrimSpace(message.ReviewActor), strings.TrimSpace(message.ReviewStage))
 	if err != nil {
 		return nil, false, fmt.Errorf("保存聊天消息: %w", err)
 	}
@@ -542,10 +547,11 @@ func (s *ChatStore) GetMessageByKey(ctx context.Context, cookieID, key string) (
 	// m 保存按账号和幂等键读取的完整聊天消息。
 	var m ChatMessage
 	// err 保存查询错误；不存在时转换为仓储统一的 ErrNotFound。
-	err := s.DB.QueryRowContext(ctx, `SELECT id,cookie_id,chat_id,message_key,direction,sender_id,sender_name,message_type,content,media_duration,status,read_status,read_at,sent_at
+	err := s.DB.QueryRowContext(ctx, `SELECT id,cookie_id,chat_id,message_key,direction,sender_id,sender_name,message_type,content,media_duration,status,read_status,read_at,sent_at,review_actor,review_stage
 		FROM chat_messages WHERE cookie_id=? AND message_key=?`, cookieID, key).Scan(
 		&m.ID, &m.CookieID, &m.ChatID, &m.MessageKey, &m.Direction, &m.SenderID, &m.SenderName,
-		&m.MessageType, &m.Content, &m.MediaDuration, &m.Status, &m.ReadStatus, &m.ReadAt, &m.SentAt)
+		&m.MessageType, &m.Content, &m.MediaDuration, &m.Status, &m.ReadStatus, &m.ReadAt, &m.SentAt,
+		&m.ReviewActor, &m.ReviewStage)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -687,7 +693,7 @@ func (s *ChatStore) ListMessages(ctx context.Context, userID int64, cookieID, ch
 		limit = 50
 	}
 	// query 保存按时间倒序读取再反转为时间正序的分页 SQL。
-	query := `SELECT m.id,m.cookie_id,m.chat_id,m.message_key,m.direction,m.sender_id,m.sender_name,m.message_type,m.content,m.media_duration,m.status,m.read_status,m.read_at,m.sent_at
+	query := `SELECT m.id,m.cookie_id,m.chat_id,m.message_key,m.direction,m.sender_id,m.sender_name,m.message_type,m.content,m.media_duration,m.status,m.read_status,m.read_at,m.sent_at,m.review_actor,m.review_stage
 		FROM chat_messages m JOIN cookies c ON c.id=m.cookie_id
 		WHERE c.user_id=? AND m.cookie_id=? AND m.chat_id=?`
 	// args 用于本次流程后续判断的args
@@ -712,7 +718,8 @@ func (s *ChatStore) ListMessages(ctx context.Context, userID int64, cookieID, ch
 		var m ChatMessage
 		// err 保存当前行字段映射错误，避免返回缺少已读字段的不完整消息。
 		if err := rows.Scan(&m.ID, &m.CookieID, &m.ChatID, &m.MessageKey, &m.Direction, &m.SenderID,
-			&m.SenderName, &m.MessageType, &m.Content, &m.MediaDuration, &m.Status, &m.ReadStatus, &m.ReadAt, &m.SentAt); err != nil {
+			&m.SenderName, &m.MessageType, &m.Content, &m.MediaDuration, &m.Status, &m.ReadStatus, &m.ReadAt, &m.SentAt,
+			&m.ReviewActor, &m.ReviewStage); err != nil {
 			return nil, err
 		}
 		result = append(result, m)

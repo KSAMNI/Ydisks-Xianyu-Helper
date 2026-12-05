@@ -318,6 +318,10 @@ type Incoming struct {
 	// ObservedAt 是引擎首次接纳实时消息的 Unix 毫秒时间；零值时由聊天服务在入口处补齐。
 	ObservedAt int64
 	Raw        map[string]any
+	// ReviewActor 是评价系统卡片中完成评价的一方：buyer、seller、both；非评价卡片为空。
+	ReviewActor string
+	// ReviewStage 是评价系统卡片命中的平台业务键，例如 BUYER_RATE_SELLER；非评价卡片为空。
+	ReviewStage string
 }
 
 // Event 用于本次流程后续判断的Event
@@ -402,9 +406,12 @@ func (s *Service) RecordIncoming(ctx context.Context, in Incoming) (*db.ChatMess
 			session.BuyerAvatar = xianxiaomiAvatar
 		}
 	}
+	// reviewActor、reviewStage 是写入聊天记录的最终评价分类文本；非评价卡片保持空值。
+	reviewActor, reviewStage := reviewClassification(messageType, in.ReviewActor, in.ReviewStage, in.Raw)
 	// message 用于本次流程后续判断的消息
 	message := db.ChatMessage{MessageKey: key, Direction: "incoming", SenderID: in.BuyerID,
-		SenderName: in.BuyerName, MessageType: messageType, Content: content, MediaDuration: mediaDuration, Status: "received", SentAt: sentAt, ObservedAt: observedAt}
+		SenderName: in.BuyerName, MessageType: messageType, Content: content, MediaDuration: mediaDuration, Status: "received", SentAt: sentAt, ObservedAt: observedAt,
+		ReviewActor: reviewActor, ReviewStage: reviewStage}
 	// stored、inserted、err 保存落库消息、首次插入标识及错误；系统消息永不增加用户红点。
 	stored, inserted, err := s.repository.SaveMessage(ctx, session, message, messageType != "system")
 	if err != nil {
@@ -537,6 +544,8 @@ func parseHistoryMessage(accountID, chatID, myID string, model map[string]any) (
 	if content == "" {
 		content = "[系统消息]"
 	}
+	// reviewActor、reviewStage 是历史消息最终写入的评价分类文本；非评价卡片保持空值。
+	reviewActor, reviewStage := reviewClassification(messageType, "", "", rawContent)
 	// direction、status 用于本次流程后续判断的direction、status
 	direction, status := "incoming", "received"
 	if senderID != "" && senderID == strings.TrimSpace(myID) {
@@ -544,7 +553,8 @@ func parseHistoryMessage(accountID, chatID, myID string, model map[string]any) (
 	}
 	return db.ChatMessage{CookieID: accountID, ChatID: chatID, MessageKey: key, Direction: direction,
 		SenderID: senderID, SenderName: senderName, MessageType: messageType, Content: content,
-		MediaDuration: mediaDuration, Status: status, SentAt: int64Value(message["createAt"])}, true
+		MediaDuration: mediaDuration, Status: status, SentAt: int64Value(message["createAt"]),
+		ReviewActor: reviewActor, ReviewStage: reviewStage}, true
 }
 
 // mapValue 封装map值业务协调。

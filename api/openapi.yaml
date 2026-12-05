@@ -10149,6 +10149,8 @@ components:
         read_status: {type: integer}
         read_at: {type: integer}
         sent_at: {type: integer}
+        review_actor: {type: string}
+        review_stage: {type: string}
     ChatSessionPage:
       type: object
       required: [sessions, has_more, platform_has_more, stored_has_more]

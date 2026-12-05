@@ -341,39 +341,7 @@ func extractChatMessage(decrypted map[string]any, accountID, cookieStr string) *
 	if isNonUserChatNotice(m1, m10, reminder) {
 		return nil
 	}
-	// chatID 用于本次流程后续判断的聊天ID
-	chatID := toString(m1["2"])
-	// chat_id 形如 "47983389096@goofish"，去掉后缀。
-	if i := strings.Index(chatID, "@"); i >= 0 {
-		chatID = chatID[:i]
-	}
-	// senderUserID 保存经兼容字段归一后的发送者身份。
-	senderUserID := extractChatSenderUserIDFromMaps(m1, m10)
-	if isSelfUserID(senderUserID, protocol.TransCookies(cookieStr)["unb"]) {
-		// 官方客户端会通过同一 WebSocket 回显本账号发出的消息；它仅表示投递观察，
-		// 并非买家新输入，绝不能进入自动回复链。
-		return nil
-	}
-	// senderName 保存发送者展示名称，字段缺失时由提醒标题补齐。
-	senderName, _ := m10["senderNick"].(string)
-	if strings.TrimSpace(senderName) == "" {
-		senderName, _ = m10["reminderTitle"].(string)
-	}
-	// reminderURL 用于本次流程后续判断的reminderURL
-	reminderURL, _ := m10["reminderUrl"].(string)
-	// itemID 用于本次流程后续判断的商品ID
-	itemID := extractItemID(reminderURL)
-	return &ChatMessage{
-		AccountID:    accountID,
-		CookieStr:    cookieStr,
-		ChatID:       chatID,
-		SenderUserID: senderUserID,
-		SenderName:   senderName,
-		Text:         reminder,
-		MessageID:    extractMessageID(decrypted),
-		ItemID:       itemID,
-		Raw:          decrypted,
-	}
+	return extractNoticeChatMessage(m1, m10, decrypted, accountID, cookieStr, reminder)
 }
 
 // extractOwnWebSocketEcho 识别官方客户端发出后回显到当前账号 WebSocket 的普通消息。

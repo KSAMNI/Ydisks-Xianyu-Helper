@@ -133,6 +133,10 @@ export interface ChatMessage {
 	read_at?: number;
 	/** 消息发送时间的 Unix 秒。 */
 	sent_at: number;
+	/** 评价系统卡片中完成评价的一方：buyer、seller、both；非评价卡片省略。 */
+	review_actor?: string;
+	/** 评价系统卡片命中的平台业务键，例如 BUYER_RATE_SELLER；非评价卡片省略。 */
+	review_stage?: string;
 }
 
 /** 由 chat feature adapter 归一化的个人会话商品快照。 */

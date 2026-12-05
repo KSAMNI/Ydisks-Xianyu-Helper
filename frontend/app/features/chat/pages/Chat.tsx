@@ -16,6 +16,7 @@ import { ItemMessageCard } from '../components/ItemMessageCard';
 import ManualRuleTriggerDialog from '../components/ManualRuleTriggerDialog';
 import { useChat } from '../hooks';
 import type { ChatSession } from '../models';
+import { reviewCardLabel } from '../reviewCard';
 import { unreadBadgeClassName,unreadBadgeLabel } from '../state';
 
 // Chat 展示实时会话、消息分页和消息发送界面。
@@ -183,10 +184,13 @@ const Chat: React.FC = () => {
                     // system 系统。
                     const system = message.message_type === 'system';
                     if (system) {
+                      // reviewLabel 是评价卡片的评价方标签；普通系统消息返回空字符串，保持原样式。
+                      const reviewLabel = reviewCardLabel({ actor: message.review_actor, stage: message.review_stage });
                       return (
                         <div key={message.message_key} className="flex justify-center py-1">
                           <div className="max-w-[82%] whitespace-pre-wrap break-words rounded-xl border border-slate-200 bg-slate-100 px-4 py-2 text-center text-xs leading-5 text-slate-500">
-                            {renderXianyuText(message.content)}
+                            {reviewLabel ? <span className="mb-1 inline-flex items-center rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">{reviewLabel}</span> : null}
+                            <div>{renderXianyuText(message.content)}</div>
                             <div className="mt-1 text-[10px] text-slate-400">{messageTime(message.sent_at)}</div>
                           </div>
                         </div>
