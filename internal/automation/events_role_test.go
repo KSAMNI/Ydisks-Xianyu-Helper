@@ -91,15 +91,16 @@ func TestIsBuyerReviewedEvent_RoleDefense(t *testing.T) {
 	cases := []struct {
 		// role 是接收方角色；评价动作名称中的 BUYER 并不代表接收方角色。
 		role string
-		// key 是 updateKey 业务键，覆盖大小写、stage 变体、互评完成卡片和买家侧副本。
+		// key 是 updateKey 业务键，覆盖大小写、卖家评价卡片、互评完成卡片和买家侧副本。
 		key string
 		// want 是期望是否识别为卖家收到的买家评价。
 		want bool
 	}{
 		{role: "seller", key: "chat:order:10:BUYER_RATE_SELLER:26", want: true},
 		{role: "seller", key: "chat:order:10:buyer_rate_seller:26", want: true},
-		{role: "seller", key: "chat:order:11:SELLER_RATE_SELLER:26", want: true},
-		{role: "", key: "chat:order:11:SELLER_RATE_SELLER:26", want: true},
+		{role: "", key: "chat:order:10:BUYER_RATE_SELLER:26", want: true},
+		{role: "seller", key: "chat:order:11:SELLER_RATE_SELLER:26", want: false},
+		{role: "", key: "chat:order:11:SELLER_RATE_SELLER:26", want: false},
 		{role: "seller", key: "chat:order:12:BUYER_RATE_DONE_SELLER:26", want: false},
 		{role: "seller", key: "chat:order:11:SELLER_RATE_BUYER:26", want: false},
 		{role: "seller", key: "", want: false},

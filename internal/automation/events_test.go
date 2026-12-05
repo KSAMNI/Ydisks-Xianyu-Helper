@@ -50,10 +50,10 @@ func TestExtractTaskFromWS_BuyerReviewedUsesBusinessKeyAcrossCopyVariants(t *tes
 	}
 }
 
-// TestExtractTaskFromWS_BuyerReviewedSellerRateVariant 验证平台 stage 11 的 SELLER_RATE_SELLER 变体同样被识别为买家评价，
-// 避免该变体被静默丢弃导致评价赠品不触发、buyer_reviewed_at 不落库。
-func TestExtractTaskFromWS_BuyerReviewedSellerRateVariant(t *testing.T) {
-	// raw 保存线上真实出现过的 stage 11 评价卡片：redReminder=交易成功，业务键为 SELLER_RATE_SELLER。
+// TestExtractTaskFromWS_IgnoresSellerRateCard 验证本账号评价买家时产生的 SELLER_RATE_SELLER 卡片不会被当成买家评价。
+// 该卡片与自动评价任务一一对应，误判会在我方自动评价后给买家多发赠品并消耗卡密。
+func TestExtractTaskFromWS_IgnoresSellerRateCard(t *testing.T) {
+	// raw 保存线上出现过的 stage 11 卡片：redReminder=交易成功，业务键为 SELLER_RATE_SELLER。
 	raw := mustMap(t, `{
 	  "1": {
 	    "2": "68785398580@goofish",
@@ -68,10 +68,9 @@ func TestExtractTaskFromWS_BuyerReviewedSellerRateVariant(t *testing.T) {
 	    }
 	  }
 	}`)
-	// task 保存该变体解析出的自动化任务。
-	task := ExtractTaskFromWS("acc1", "cookie", raw)
-	if task == nil || task.TriggerType != TriggerBuyerReviewed || task.OrderID != "5127465711018019837" || task.ChatID != "68785398580" {
-		t.Fatalf("stage 11 评价卡片应解析为买家评价事件: %+v", task)
+	// task 保存该卡片解析出的自动化任务，必须为空。
+	if task := ExtractTaskFromWS("acc1", "cookie", raw); task != nil {
+		t.Fatalf("卖家评价买家的卡片不得进入买家评价自动化: %+v", task)
 	}
 }
 
