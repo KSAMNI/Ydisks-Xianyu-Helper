@@ -44,7 +44,7 @@ type OrderReviewFact struct {
 	StageCode string
 	// Actor 是完成评价的一方：buyer、seller、both 或空字符串（无法区分）。
 	Actor string
-	// ConfirmWithReceipt 表示该卡片是“买家确认收货时顺带评价”。
+	// ConfirmWithReceipt 表示该卡片是买家确认收货卡片；它只证明订单完成，不证明买家已完成评价。
 	ConfirmWithReceipt bool
 	// Outcome 是识别结果，取 ReviewFactOutcome* 常量。
 	Outcome string

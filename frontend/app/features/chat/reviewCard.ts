@@ -16,7 +16,7 @@ export interface ReviewCardLabelInput {
   stage?: string;
 }
 
-/** 平台“确认收货时顺带评价”的业务键。 */
+/** 平台“买家确认收货”卡片的业务键；线上买家未评价时也会推送，不能证明买家已评价。 */
 const CONFIRM_WITH_RECEIPT_STAGE = 'BUYER_CONFIRM_RATE_SELLER';
 
 /**
@@ -29,9 +29,9 @@ export const reviewCardLabel = ({ actor, stage }: ReviewCardLabelInput): string 
   /** normalizedStage 是去除空白后的平台业务键。 */
   const normalizedStage = (stage ?? '').trim();
   if (!normalizedActor && !normalizedStage) return '';
-  if (normalizedActor === 'buyer') {
-    return normalizedStage === CONFIRM_WITH_RECEIPT_STAGE ? '买家确认收货并评价' : '买家已评价（待我评价）';
-  }
+  // 确认收货卡片优先判定：它只代表买家确认收货，不代表买家已提交评价，历史数据里也可能带 buyer。
+  if (normalizedStage === CONFIRM_WITH_RECEIPT_STAGE) return '买家已确认收货（待评价）';
+  if (normalizedActor === 'buyer') return '买家已评价（待我评价）';
   if (normalizedActor === 'both') return '双方已互评';
   if (normalizedActor === 'seller') return '我已评价买家';
   return '评价通知';

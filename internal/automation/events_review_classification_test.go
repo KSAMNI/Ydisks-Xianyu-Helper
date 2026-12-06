@@ -3,7 +3,8 @@ package automation
 import "testing"
 
 // TestExtractTaskFromWS_ReviewClassification 验证四类评价卡片按“谁完成了评价”分别处理。
-// 只有买家完成评价（含确认收货带评价、双方互评）才进入赠品分支；本账号评价买家不得触发。
+// 只有买家完成评价（阶段码 10）与双方互评完成（阶段码 12）进入赠品分支；
+// 买家确认收货卡片（阶段码 20 或“确认收货带评价_卖家”任务名）只推进订单完成，本账号评价买家不得触发。
 func TestExtractTaskFromWS_ReviewClassification(t *testing.T) {
 	// cases 覆盖真实线上出现的评价业务键与期望触发结果。
 	cases := []struct {
@@ -31,22 +32,22 @@ func TestExtractTaskFromWS_ReviewClassification(t *testing.T) {
 			wantTrigger: TriggerBuyerReviewed,
 		},
 		{
-			name: "确认收货带评价触发赠品并补齐完成状态",
+			name: "确认收货卡片只推进订单完成不触发赠品",
 			raw: `{"1":{"2":"62904549781@goofish","7":1,"10":{"reminderContent":"快给ta一个评价吧～",
 			  "reminderTitle":"买家已确认收货","senderUserId":"buyer-4",
 			  "reminderUrl":"fleamarket://order_detail?id=3310145690545023995&role=seller&sid=62904549781",
 			  "bizTag":"{\"taskName\":\"确认收货带评价_卖家\"}",
 			  "extJson":"{\"updateKey\":\"3310145690545023995:20:BUYER_CONFIRM_RATE_SELLER:74\",\"contentType\":\"25\"}"}}}`,
-			wantTrigger: TriggerBuyerReviewed,
+			wantTrigger: TriggerOrderCompleted,
 			wantStatus:  "completed",
 		},
 		{
-			name: "缺少业务键时由确认收货任务名兜底",
+			name: "缺少业务键时由确认收货任务名兜底为订单完成",
 			raw: `{"1":{"2":"62904549781@goofish","7":1,"10":{"reminderContent":"快给ta一个评价吧～",
 			  "reminderTitle":"买家已确认收货","senderUserId":"buyer-4",
 			  "reminderUrl":"fleamarket://order_detail?id=3310145690545023995&role=seller&sid=62904549781",
 			  "bizTag":"{\"taskName\":\"确认收货带评价_卖家\"}"}}}`,
-			wantTrigger: TriggerBuyerReviewed,
+			wantTrigger: TriggerOrderCompleted,
 			wantStatus:  "completed",
 		},
 		{
@@ -119,10 +120,10 @@ func TestClassifyReviewCardReportsActor(t *testing.T) {
 			wantActor: "both", wantCode: "12",
 		},
 		{
-			name: "确认收货带评价",
+			name: "买家确认收货",
 			raw: `{"1":{"2":"62904549781@goofish","10":{"reminderContent":"快给ta一个评价吧～",
 			  "extJson":"{\"updateKey\":\"3310145690545023995:20:BUYER_CONFIRM_RATE_SELLER:74\"}"}}}`,
-			wantActor: "buyer", wantCode: "20",
+			wantActor: "", wantCode: "20",
 		},
 	}
 	// testCase 是当前待验证的分类样本。

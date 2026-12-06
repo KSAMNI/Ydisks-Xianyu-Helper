@@ -27,7 +27,9 @@ const (
 
 // 平台评价业务键常量；匹配顺序按长度优先，避免长键被短键包含关系误判。
 const (
-	// keyBuyerConfirm 是“买家确认收货时顺带评价”的业务键（阶段码 20，contentType 25）。
+	// keyBuyerConfirm 是买家确认收货卡片的业务键（阶段码 20，contentType 25）。
+	// 线上事实：买家仅确认收货、尚未提交评价时平台就推送该卡片（文案“快给ta一个评价吧～”），
+	// 买家真正完成评价后平台另发阶段码 10 的 BUYER_RATE_SELLER，因此它不能证明买家已评价。
 	keyBuyerConfirm = "BUYER_CONFIRM_RATE_SELLER"
 	// keyBuyerDone 是双方完成互评的业务键（阶段码 12）。
 	keyBuyerDone = "BUYER_RATE_DONE_SELLER"
@@ -61,7 +63,7 @@ type Stage struct {
 	Code string
 	// Actor 是完成评价的一方；无法区分时为 ActorUnknown。
 	Actor Actor
-	// ConfirmWithReceipt 表示该卡片是“买家确认收货时顺带评价”。
+	// ConfirmWithReceipt 表示该卡片是买家确认收货卡片；它只证明订单完成，不证明买家已完成评价。
 	ConfirmWithReceipt bool
 	// IsReview 表示该卡片确实是评价类卡片；false 时其它字段没有业务含义。
 	IsReview bool
@@ -91,7 +93,7 @@ func classifyByKey(upperKey string) (Stage, bool) {
 		// confirm 表示该业务键是否同时代表确认收货。
 		confirm bool
 	}{
-		{key: keyBuyerConfirm, actor: ActorBuyer, confirm: true},
+		{key: keyBuyerConfirm, actor: ActorUnknown, confirm: true},
 		{key: keyBuyerDone, actor: ActorBoth},
 		{key: keyBuyerRate, actor: ActorBuyer},
 		{key: keySellerRate, actor: ActorSeller},
@@ -125,10 +127,10 @@ func classifyByTaskName(taskName string) Stage {
 		return Stage{Actor: ActorBoth, IsReview: true}
 	}
 	if strings.Contains(taskName, "评价") {
-		// “确认收货带评价”只能由买家发起，任务名本身即可证明买家完成了评价；
-		// 其余含“评价”的任务名（如“期待评价_卖家”）无法区分方向，保持 ActorUnknown。
+		// “确认收货带评价_卖家”是买家确认收货时推送的平台任务名，线上同样出现在买家未评价的订单上；
+		// 它只能证明确认收货，无法证明评价方向，因此与其它方向不明的任务名一样保持 ActorUnknown。
 		if strings.Contains(taskName, "确认收货") {
-			return Stage{Actor: ActorBuyer, ConfirmWithReceipt: true, IsReview: true}
+			return Stage{Actor: ActorUnknown, ConfirmWithReceipt: true, IsReview: true}
 		}
 		return Stage{Actor: ActorUnknown, IsReview: true}
 	}
@@ -168,8 +170,8 @@ func stageCode(upperKey, businessKey string) string {
 }
 
 // TriggersBuyerGift 判断该评价卡片是否证明“买家已经完成评价”，从而应触发评价赠品。
-// 只有买家本人完成评价（含确认收货时顺带评价）与双方互评完成才成立；
-// 本账号评价买家（自动评价）与买家侧副本都不得触发赠品。
+// 只有买家本人完成评价（阶段码 10）与双方互评完成（阶段码 12）才成立；
+// 买家确认收货卡片（阶段码 20）的评价方未知，本账号评价买家（自动评价）与买家侧副本都不得触发赠品。
 func (s Stage) TriggersBuyerGift() bool {
 	if !s.IsReview {
 		return false

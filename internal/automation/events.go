@@ -145,14 +145,12 @@ func ExtractTaskFromWS(accountID, cookieStr string, raw map[string]any) *Task {
 	case isOrderCreatedEvent(f):
 		task.TriggerType = TriggerOrderCreated
 	case isOrderCompletedEvent(f):
+		// 买家确认收货（含“确认收货带评价_卖家”任务名）只推进订单完成事实，不代表买家已经提交评价。
 		task.TriggerType = TriggerOrderCompleted
 		task.OrderStatus = "completed"
 	case isBuyerReviewedEvent(f):
+		// 只有平台明确证明买家完成评价的卡片（阶段码 10/12）才进入评价赠品分支。
 		task.TriggerType = TriggerBuyerReviewed
-		// 确认收货时顺带评价的卡片同时代表订单完成事实，补齐状态以免求评价扫描漏单。
-		if isConfirmWithReviewEvent(f) {
-			task.OrderStatus = "completed"
-		}
 	default:
 		return nil
 	}
@@ -569,12 +567,17 @@ func isOrderCreatedEvent(f rawFields) bool {
 }
 
 // isOrderCompletedEvent 判定卖家收到的买家确认收货系统提醒；contentType=25 是该类平台卡片的稳定协议标识。
+// 买家确认收货卡片只证明订单完成，买家是否真的提交评价必须由后续阶段码 10/12 卡片单独证明。
 func isOrderCompletedEvent(f rawFields) bool {
-	if f.orderRole == "buyer" || !isSystemEvent(f) || strings.TrimSpace(f.contentType) != "25" {
+	if f.orderRole == "buyer" || !isSystemEvent(f) {
 		return false
 	}
-	// “确认收货时顺带评价”的卡片同时是买家评价事实，必须交给评价分支处理，否则该订单的赠品永不触发。
-	if isConfirmWithReviewEvent(f) {
+	// 买家确认收货卡片（阶段码 20 或任务名“确认收货带评价_卖家”）直接视为订单完成事实。
+	if isReceiptConfirmEvent(f) {
+		return true
+	}
+	// 缺少业务键与任务名的历史卡片仍按 contentType=25 加固定文案识别，避免漏记订单完成。
+	if strings.TrimSpace(f.contentType) != "25" {
 		return false
 	}
 	// message 汇总平台卡片展示字段，只接受确认收货后的固定评价提醒，避免把普通评价文案误记为订单完成。
@@ -591,8 +594,8 @@ func isPriceModifiedEvent(f rawFields) bool {
 
 // isBuyerReviewedEvent 根据 f 的接收方角色和评价业务键返回是否为卖家收到的买家评价，不产生副作用。
 // 保留函数级 buyer 防御，避免内部调用绕过 WS 统一入口；无角色的合法旧版卖家评价继续兼容。
-// 评价方向统一由 reviewcard 分类器判定：只有买家完成评价（含确认收货时顺带评价）与双方互评才进入赠品分支，
-// 本账号评价买家（自动评价）与买家侧副本都不得触发。
+// 评价方向统一由 reviewcard 分类器判定：只有买家完成评价（阶段码 10）与双方互评完成（阶段码 12）进入赠品分支；
+// 买家确认收货卡片（阶段码 20）、本账号评价买家（自动评价）与买家侧副本都不得触发。
 func isBuyerReviewedEvent(f rawFields) bool {
 	if f.orderRole == "buyer" {
 		return false
@@ -606,10 +609,10 @@ func ClassifyReviewCard(raw map[string]any) reviewcard.Stage {
 	return reviewcard.FromRaw(raw)
 }
 
-// isConfirmWithReviewEvent 判断当前评价卡片是否为“买家确认收货时顺带评价”，该卡片同时代表订单完成事实。
-// 业务键缺失时由平台任务名“确认收货带评价_卖家”兜底，避免该卡片被当成纯订单完成而吞掉评价事实。
-func isConfirmWithReviewEvent(f rawFields) bool {
-	// stage 是当前卡片的评价分类结果，ConfirmWithReceipt 为真即代表确认收货与评价同时发生。
+// isReceiptConfirmEvent 判断当前卡片是否为买家确认收货卡片（阶段码 20 或“确认收货带评价_卖家”任务名）。
+// 该卡片只能证明订单完成：线上买家仅确认收货、未提交评价时平台就会推送，文案为“快给ta一个评价吧～”。
+func isReceiptConfirmEvent(f rawFields) bool {
+	// stage 是当前卡片的评价分类结果；ConfirmWithReceipt 为真只代表确认收货，不代表评价已完成。
 	stage := reviewcard.Classify(f.updateKey, f.taskName)
 	return stage.IsReview && stage.ConfirmWithReceipt
 }

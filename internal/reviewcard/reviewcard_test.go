@@ -23,7 +23,7 @@ func TestClassifyBusinessKeys(t *testing.T) {
 		{name: "买家评价卖家", key: "62904549781:3310145690545023994:10:BUYER_RATE_SELLER:26", actor: ActorBuyer, code: "10"},
 		{name: "卖家评价买家", key: "68785398580:5127465711018019837:11:SELLER_RATE_SELLER:26", actor: ActorSeller, code: "11"},
 		{name: "双方互评完成", key: "68184570992:5127893784039037547:12:BUYER_RATE_DONE_SELLER:26", actor: ActorBoth, code: "12"},
-		{name: "确认收货带评价", key: "3310145690545023995:20:BUYER_CONFIRM_RATE_SELLER:74", actor: ActorBuyer, code: "20", confirm: true},
+		{name: "买家确认收货", key: "3310145690545023995:20:BUYER_CONFIRM_RATE_SELLER:74", actor: ActorUnknown, code: "20", confirm: true},
 		{name: "买家侧副本", key: "68785398580:5127465711018019837:11:SELLER_RATE_BUYER:26", actor: ActorSeller, code: "11"},
 		{name: "小写业务键", key: "62904549781:3310145690545023994:10:buyer_rate_seller:26", actor: ActorBuyer, code: "10"},
 	}
@@ -40,6 +40,7 @@ func TestClassifyBusinessKeys(t *testing.T) {
 }
 
 // TestClassifyTaskNameFallback 验证业务键缺失时由平台任务名兜底，且不把方向不明的任务名当成买家评价。
+// “确认收货带评价_卖家”只证明买家确认收货：线上买家未提交评价时同样会出现，必须保持方向未知。
 func TestClassifyTaskNameFallback(t *testing.T) {
 	// cases 覆盖任务名兜底与无法区分方向的场景。
 	cases := []struct {
@@ -52,7 +53,7 @@ func TestClassifyTaskNameFallback(t *testing.T) {
 		// isReview 表示是否应识别为评价卡片。
 		isReview bool
 	}{
-		{name: "确认收货带评价任务名", taskName: "确认收货带评价_卖家", actor: ActorBuyer, isReview: true},
+		{name: "确认收货带评价任务名只证明收货", taskName: "确认收货带评价_卖家", actor: ActorUnknown, isReview: true},
 		{name: "完成互评任务名", taskName: "完成互评_卖家", actor: ActorBoth, isReview: true},
 		{name: "期待评价无法区分方向", taskName: "期待评价_卖家", actor: ActorUnknown, isReview: true},
 		{name: "付款任务名不是评价", taskName: "付款完成待发货_卖家", isReview: false},
@@ -71,6 +72,7 @@ func TestClassifyTaskNameFallback(t *testing.T) {
 }
 
 // TestTriggersBuyerGift 验证只有买家完成评价（含互评完成）才允许触发评价赠品。
+// 买家确认收货卡片的评价方未知，因此不得触发赠品。
 func TestTriggersBuyerGift(t *testing.T) {
 	// cases 覆盖四种评价方与赠品触发关系。
 	cases := []struct {
@@ -127,7 +129,7 @@ func TestFromRawHistoryContent(t *testing.T) {
 	}
 	// stage 是历史载荷解析出的评价分类。
 	stage := FromRaw(raw)
-	if !stage.IsReview || stage.Actor != ActorBuyer || !stage.ConfirmWithReceipt || stage.Code != "20" {
+	if !stage.IsReview || stage.Actor != ActorUnknown || !stage.ConfirmWithReceipt || stage.Code != "20" {
 		t.Fatalf("历史载荷分类错误: %+v", stage)
 	}
 	// other 是不含任何评价业务键的普通付款卡片，必须保持非评价。
@@ -153,7 +155,31 @@ func TestFromRawDepthLimit(t *testing.T) {
 	}
 	// shallow 是深度在限制内的同类报文，必须仍能识别出评价方。
 	shallow := map[string]any{"payload": map[string]any{"updateKey": "chat:order:12:BUYER_RATE_DONE_SELLER:26"}}
+	// got 是限制内报文解析出的分类结果，必须仍能证明双方已完成互评。
 	if got := FromRaw(shallow); !got.IsReview || got.Actor != ActorBoth {
 		t.Fatalf("限制内的报文应被识别: %+v", got)
+	}
+}
+
+// TestConfirmReceiptCardDoesNotTriggerBuyerGift 回归验证买家确认收货卡片（阶段码 20）不触发评价赠品。
+// 线上事实：买家仅确认收货、未提交评价时平台就会推送该卡片；赠品只能由阶段码 10/12 的卡片触发。
+func TestConfirmReceiptCardDoesNotTriggerBuyerGift(t *testing.T) {
+	// receipt 是用真实业务键分类出的买家确认收货卡片。
+	receipt := Classify("3310145690545023995:20:BUYER_CONFIRM_RATE_SELLER:74", "")
+	if !receipt.IsReview || !receipt.ConfirmWithReceipt {
+		t.Fatalf("确认收货卡片必须被识别为确认收货类卡片: %+v", receipt)
+	}
+	if receipt.TriggersBuyerGift() {
+		t.Fatalf("确认收货卡片不得触发评价赠品: %+v", receipt)
+	}
+	// taskFallback 是缺少业务键时由“确认收货带评价_卖家”任务名兜底得到的分类结果。
+	taskFallback := Classify("", "确认收货带评价_卖家")
+	if !taskFallback.IsReview || !taskFallback.ConfirmWithReceipt || taskFallback.TriggersBuyerGift() {
+		t.Fatalf("确认收货任务名兜底不得触发评价赠品: %+v", taskFallback)
+	}
+	// rated 是买家真正完成评价的阶段码 10 卡片，必须触发赠品。
+	rated := Classify("62904549781:3310145690545023994:10:BUYER_RATE_SELLER:26", "")
+	if !rated.TriggersBuyerGift() {
+		t.Fatalf("买家完成评价卡片必须触发评价赠品: %+v", rated)
 	}
 }

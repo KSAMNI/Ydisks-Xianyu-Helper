@@ -10,9 +10,10 @@ describe('reviewCardLabel', () => {
     expect(reviewCardLabel({ actor: 'buyer', stage: 'BUYER_RATE_SELLER' })).toBe('买家已评价（待我评价）');
   } /* 测试回调断言买家单方评价的标签。 */);
 
-  it('买家确认收货并评价时显示确认收货文案', () => {
-    expect(reviewCardLabel({ actor: 'buyer', stage: 'BUYER_CONFIRM_RATE_SELLER' })).toBe('买家确认收货并评价');
-  } /* 测试回调断言确认收货带评价的标签。 */);
+  it('买家确认收货卡片只显示确认收货，不显示已评价', () => {
+    expect(reviewCardLabel({ actor: '', stage: 'BUYER_CONFIRM_RATE_SELLER' })).toBe('买家已确认收货（待评价）');
+    expect(reviewCardLabel({ actor: 'buyer', stage: 'BUYER_CONFIRM_RATE_SELLER' })).toBe('买家已确认收货（待评价）');
+  } /* 测试回调断言确认收货卡片不能显示成买家已评价（线上误发赠品的直接来源）。 */);
 
   it('双方互评完成时显示互评文案', () => {
     expect(reviewCardLabel({ actor: 'both', stage: 'BUYER_RATE_DONE_SELLER' })).toBe('双方已互评');

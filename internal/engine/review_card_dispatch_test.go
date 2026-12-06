@@ -121,3 +121,53 @@ func TestHandleMessage_SellerReviewCardRecordedWithoutAutomation(t *testing.T) {
 		t.Fatalf("卖家评价卡片必须入库并带评价方: %+v", h.chats)
 	}
 }
+
+// TestHandleMessage_ReceiptConfirmCardDoesNotTriggerGift 回归验证买家确认收货卡片只推进订单完成，
+// 不产生评价赠品任务：线上买家仅确认收货、未提交评价时平台就会推送该卡片。
+func TestHandleMessage_ReceiptConfirmCardDoesNotTriggerGift(t *testing.T) {
+	// acc、_, _, cleanup 提供测试账号。
+	acc, _, _, cleanup := newAccountForTest(t)
+	defer cleanup()
+	defer acc.Stop()
+	// h 是本用例的记录处理器。
+	h := &reviewCapturingHandler{}
+	acc.handler = h
+	// envelope 是买家确认收货（阶段码 20、contentType 25）的真实卡片形状。
+	envelope := map[string]any{
+		"1": map[string]any{
+			"2": "62904549781@goofish",
+			"7": 1,
+			"10": map[string]any{
+				"reminderContent": "快给ta一个评价吧～",
+				"reminderTitle":   "买家已确认收货",
+				"senderUserId":    "buyer-4",
+				"reminderUrl":     "fleamarket://order_detail?id=3310145690545023995&role=seller&sid=62904549781",
+				"bizTag":          `{"taskName":"确认收货带评价_卖家"}`,
+				"extJson":         `{"updateKey":"3310145690545023995:20:BUYER_CONFIRM_RATE_SELLER:74","contentType":"25"}`,
+			},
+		},
+	}
+	acc.handleMessage(envelope)
+
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.facts) != 1 {
+		t.Fatalf("确认收货事实数量=%d want 1", len(h.facts))
+	}
+	// fact 是本次记录的确认收货分类事实，必须明确标记“未证明买家已评价”。
+	fact := h.facts[0]
+	if fact.StageKey != "BUYER_CONFIRM_RATE_SELLER" || !fact.ConfirmWithReceipt || fact.BuyerReviewed {
+		t.Fatalf("确认收货事实分类错误: %+v", fact)
+	}
+	if len(h.tasks) != 1 || h.tasks[0].TriggerType != automation.TriggerOrderCompleted {
+		t.Fatalf("确认收货只能产生订单完成任务: %+v", h.tasks)
+	}
+	for /* task 是本次产生的自动化任务。 */ _, task := range h.tasks {
+		if task.TriggerType == automation.TriggerBuyerReviewed {
+			t.Fatalf("确认收货卡片不得产生评价赠品任务: %+v", task)
+		}
+	}
+	if len(h.chats) != 1 || h.chats[0].ReviewStage != "BUYER_CONFIRM_RATE_SELLER" || h.chats[0].ReviewActor != "" {
+		t.Fatalf("确认收货卡片必须入库且不带评价方: %+v", h.chats)
+	}
+}

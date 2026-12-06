@@ -35,8 +35,10 @@ type ReviewCardFact struct {
 	StageCode string
 	// Actor 是完成评价的一方：buyer、seller、both 或空字符串（无法区分）。
 	Actor string
-	// ConfirmWithReceipt 表示该卡片同时代表买家确认收货。
+	// ConfirmWithReceipt 表示该卡片是买家确认收货卡片；它只证明订单完成，不证明买家已完成评价。
 	ConfirmWithReceipt bool
+	// BuyerReviewed 表示该卡片已经证明买家本人完成评价，是评价赠品唯一的触发依据。
+	BuyerReviewed bool
 	// FactKey 是本次卡片的稳定去重键，不含任何凭证。
 	FactKey string
 	// OccurredAt 是本地接纳该卡片的 Unix 毫秒时间。
@@ -66,7 +68,7 @@ func (d *messageDispatcher) handleReviewCard(ctx context.Context, decrypted map[
 	// fact 是本次卡片的分类事实；交易标识优先取自动化任务已解析出的字段。
 	fact := ReviewCardFact{
 		AccountID: d.cookieID, StageKey: review.Key, StageCode: review.Code, Actor: string(review.Actor),
-		ConfirmWithReceipt: review.ConfirmWithReceipt, OccurredAt: observedAt,
+		ConfirmWithReceipt: review.ConfirmWithReceipt, BuyerReviewed: review.TriggersBuyerGift(), OccurredAt: observedAt,
 		FactKey: reviewCardFactKey(d.cookieID, decrypted, review),
 	}
 	if task != nil {
