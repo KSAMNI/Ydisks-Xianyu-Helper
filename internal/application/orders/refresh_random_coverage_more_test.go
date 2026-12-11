@@ -97,10 +97,15 @@ func TestRefreshRunnerRecoveryCallbackOnIntervalError(t *testing.T) {
 	// repository 保存首轮恢复查询错误。
 	repository := completeAppliedRepository()
 	repository.recoverErr = errors.New("恢复扫描失败")
-	// callbackDone 保存错误回调完成信号。
+	// callbackDone 只用于观察首次错误，后续相同通知合并，不能阻塞恢复 owner 的取消与 Join。
 	callbackDone := make(chan struct{}, 1)
-	// runner 保存极短轮询间隔的恢复运行器。
-	runner, err := NewRefreshJobRunner(repository, &refreshRunnerTestRefresher{}, RefreshJobRunnerOptions{RecoveryInterval: time.Millisecond, OnRecoveryError: func(error) { callbackDone <- struct{}{} }})
+	// runner 使用极短间隔验证恢复回调，测试回调只发非阻塞通知，不读取错误正文。
+	runner, err := NewRefreshJobRunner(repository, &refreshRunnerTestRefresher{}, RefreshJobRunnerOptions{RecoveryInterval: time.Millisecond, OnRecoveryError: func(error) {
+		select {
+		case callbackDone <- struct{}{}:
+		default:
+		}
+	}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,10 +119,15 @@ func TestRefreshRunnerRecoveryCallbackOnIntervalError(t *testing.T) {
 		runner.Close(context.Background())
 		t.Fatal("恢复轮询错误未触发回调")
 	}
-	// intervalCallbackDone 保存定时器触发的第二次错误回调，区分启动时的立即扫描。
+	// intervalCallbackDone 分别观察初始和后续定时错误；重复通知合并，不能阻止 Close 等待循环退出。
 	intervalCallbackDone := make(chan struct{}, 1)
-	// intervalRunner 保存专门验证 ticker 分支的恢复运行器。
-	intervalRunner, err := NewRefreshJobRunner(repository, &refreshRunnerTestRefresher{}, RefreshJobRunnerOptions{RecoveryInterval: time.Millisecond, OnRecoveryError: func(error) { intervalCallbackDone <- struct{}{} }})
+	// intervalRunner 专门验证 ticker 分支，错误通知不拥有生产恢复循环的生命周期。
+	intervalRunner, err := NewRefreshJobRunner(repository, &refreshRunnerTestRefresher{}, RefreshJobRunnerOptions{RecoveryInterval: time.Millisecond, OnRecoveryError: func(error) {
+		select {
+		case intervalCallbackDone <- struct{}{}:
+		default:
+		}
+	}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,19 +135,28 @@ func TestRefreshRunnerRecoveryCallbackOnIntervalError(t *testing.T) {
 	if err := intervalRunner.StartRecovery(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	<-intervalCallbackDone
+	select {
+	case <-intervalCallbackDone:
+	case <-time.After(time.Second):
+		intervalRunner.Stop()
+		runner.Stop()
+		t.Fatal("恢复首次扫描错误未触发回调")
+	}
 	select {
 	case <-intervalCallbackDone:
 	case <-time.After(time.Second):
 		intervalRunner.Close(context.Background())
 		t.Fatal("恢复定时轮询错误未触发回调")
 	}
-	// err 保存定时轮询运行器的关闭结果。
-	if err := intervalRunner.Close(context.Background()); err != nil {
+	// closeCtx、cancel 为测试停止和等待提供明确预算，运行器卡住必须失败而不是挂到 Go 全局超时。
+	closeCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	// err 保存定时轮询运行器的关闭结果，仍严格要求正常退出。
+	if err := intervalRunner.Close(closeCtx); err != nil {
 		t.Fatal(err)
 	}
-	// err 保存首次恢复运行器的关闭结果。
-	if err := runner.Close(context.Background()); err != nil {
+	// err 保存首次恢复运行器的关闭结果，仍严格要求取消后 Join 完成。
+	if err := runner.Close(closeCtx); err != nil {
 		t.Fatal(err)
 	}
 }
