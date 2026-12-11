@@ -45,6 +45,16 @@ func TestMultiDB_DeliveryImageMigration(t *testing.T) {
 			if err := goose.UpTo(target.store.DB, "migrations/"+subdir, 56); err != nil { // err 是当前迁移执行错误。
 				t.Fatal(err)
 			}
+			// imagePath、imageURL 在历史56结构直接验证新字段默认值与旧URL，避免用现代仓储读取旧schema。
+			var imagePath, imageURL string
+			// readErr 保存历史图片字段读取错误，历史迁移断言先于后续升级。
+			if readErr := target.store.DB.QueryRowContext(ctx, `SELECT image_path,image_url FROM cards WHERE id=?`, cardID).Scan(&imagePath, &imageURL); readErr != nil || imagePath != "" || imageURL != "https://example.test/old.png" {
+				t.Fatal("历史图片字段迁移不符合默认值与URL保持约束")
+			}
+			// upgradeErr 是在历史迁移验证之后升级至当前schema的错误；现代仓储不对旧schema做兼容绕过。
+			if upgradeErr := goose.Up(target.store.DB, "migrations/"+subdir); upgradeErr != nil {
+				t.Fatal(upgradeErr)
+			}
 			// card、readErr 验证卡券升级保留旧 URL 并将本地路径默认设为空。
 			card, readErr := target.store.Cards.Get(ctx, cardID)
 			if readErr != nil || card.ImagePath != "" || card.ImageURL != "https://example.test/old.png" {

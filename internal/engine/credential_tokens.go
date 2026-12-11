@@ -32,6 +32,10 @@ func (c *credentialCoordinator) refreshTokenWithMinGap(ctx context.Context, _ bo
 		return "", "", gateErr
 	}
 	defer releaseRefreshGate()
+	// blockErr 是持久化阻断或读取错误；平台请求前必须终止。
+	if blockErr := a.checkTokenRiskBlock(ctx); blockErr != nil {
+		return "", "", blockErr
+	}
 	// credentialUnlock 用于本次流程后续判断的credentialUnlock
 	credentialUnlock := func() {}
 	// credentialLocked 标识当前调用是否持有账号凭证锁。
@@ -174,6 +178,10 @@ func (c *credentialCoordinator) refreshTokenWithMinGap(ctx context.Context, _ bo
 			a.clearCurrentToken()
 			a.clearTokenCache(ctx)
 			return "", "", fmt.Errorf("绑定 token 凭证状态: %w", fingerprintErr)
+		}
+		// clearErr 是成功获取 Token 后清除旧风控失败的原因；失败不能假称已恢复。
+		if clearErr := a.clearTokenRiskBlock(ctx); clearErr != nil {
+			return "", "", fmt.Errorf("清除消息 Token 风控阻断失败: %w", clearErr)
 		}
 		a.saveTokenCache(ctx, deviceID, res.AccessToken, res.AccessTokenExpireAt, credentialFP)
 		a.mu.Lock()

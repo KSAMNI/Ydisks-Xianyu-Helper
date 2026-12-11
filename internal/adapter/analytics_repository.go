@@ -6,6 +6,7 @@ import (
 
 	analyticsapp "xianyu-go/internal/application/analytics"
 	"xianyu-go/internal/db"
+	"xianyu-go/internal/money"
 )
 
 // AnalyticsRepository 将 Store 的只读查询能力适配为订单分析应用 Port。
@@ -80,151 +81,60 @@ func (r *AnalyticsRepository) AvailableCardStock(ctx context.Context, userID int
 	return stock, nil
 }
 
-// QueryRevenue 返回订单收益汇总。
+// QueryRevenue 按 filter 的用户范围查询收益，金额仅以整数分聚合后转为兼容元字段。
 func (r *AnalyticsRepository) QueryRevenue(ctx context.Context, filter analyticsapp.Filter) (analyticsapp.RevenueStats, error) {
-	// where、args、clean 和 amountFilter 是当前方言的订单范围条件。
-	where, args, clean, amountFilter := r.orderScope(filter, "amount")
-	// stats 是数据库返回的收益聚合值。
-	var stats analyticsapp.RevenueStats
-	// err 是收益汇总查询错误。
-	err := r.store.Analytics.QueryRowContext(ctx, `
-		SELECT COUNT(DISTINCT order_id), COALESCE(SUM(`+clean+`),0),
-		       COALESCE(AVG(`+clean+`),0), COUNT(DISTINCT buyer_id), COUNT(DISTINCT item_id)
-		FROM orders `+where+amountFilter, args...).Scan(
-		&stats.TotalOrders, &stats.TotalAmount, &stats.AvgAmount, &stats.UniqueBuyers, &stats.UniqueItems)
-	return stats, err
+	return r.revenueAmounts(ctx, filter)
 }
 
-// QueryDaily 返回按订单读取的日期聚合原始记录。
+// QueryDaily 返回 filter 范围内有效订单的日期原始记录，异常金额不参与计数。
 func (r *AnalyticsRepository) QueryDaily(ctx context.Context, filter analyticsapp.Filter) ([]analyticsapp.DailyRecord, error) {
-	// where、args、clean 和 amountFilter 是当前方言的订单范围条件。
-	where, args, _, amountFilter := r.orderScope(filter, "amount")
-	// rows、err 是日期聚合查询结果及错误。
-	rows, err := r.store.Analytics.QueryContext(ctx, `SELECT order_id,amount,created_at FROM orders `+where+amountFilter, args...)
+	// rows、err 保存经统一整数分校验的订单及读取错误。
+	rows, err := r.amountRows(ctx, filter)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	// records 是订单日期聚合原始记录。
-	records := make([]analyticsapp.DailyRecord, 0)
-	for rows.Next() {
-		// record 是当前订单的原始统计字段。
-		var record analyticsapp.DailyRecord
-		if // err 是当前日期记录读取错误。
-		err := rows.Scan(&record.OrderID, &record.Amount, &record.CreatedAt); err != nil {
-			return nil, err
-		}
-		records = append(records, record)
+	// result 保存不含凭证的日期记录；row 为当前有效订单。
+	result := make([]analyticsapp.DailyRecord, 0, len(rows))
+	// row 是当前有效订单的原始日期和金额投影。
+	for _, row := range rows {
+		result = append(result, analyticsapp.DailyRecord{OrderID: row.id, Amount: row.amount, CreatedAt: row.created})
 	}
-	return records, rows.Err()
+	return result, nil
 }
 
-// QueryStatus 返回按原始订单状态聚合的结果。
+// QueryStatus 按 filter 的原始订单状态以整数分聚合，返回兼容元字段。
 func (r *AnalyticsRepository) QueryStatus(ctx context.Context, filter analyticsapp.Filter) ([]analyticsapp.StatusRecord, error) {
-	// where、args、clean 和 amountFilter 是当前方言的订单范围条件。
-	where, args, clean, amountFilter := r.orderScope(filter, "amount")
-	// rows、err 是状态聚合查询结果及错误。
-	rows, err := r.store.Analytics.QueryContext(ctx, `
-		SELECT COALESCE(order_status,'unknown'), COUNT(DISTINCT order_id), COALESCE(SUM(`+clean+`),0)
-		FROM orders `+where+amountFilter+`
-		GROUP BY order_status ORDER BY COUNT(DISTINCT order_id) DESC`, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	// records 是数据库按原始状态返回的聚合记录。
-	records := make([]analyticsapp.StatusRecord, 0)
-	for rows.Next() {
-		// record 是当前状态的聚合字段。
-		var record analyticsapp.StatusRecord
-		if // err 是当前状态记录读取错误。
-		err := rows.Scan(&record.Status, &record.Count, &record.Amount); err != nil {
-			return nil, err
-		}
-		records = append(records, record)
-	}
-	return records, rows.Err()
+	return r.statusAmounts(ctx, filter)
 }
 
-// QueryCity 返回按收货城市聚合的结果。
+// QueryCity 按 filter 的收货城市以整数分聚合，返回兼容元字段。
 func (r *AnalyticsRepository) QueryCity(ctx context.Context, filter analyticsapp.Filter) ([]analyticsapp.CityRecord, error) {
-	// where、args、clean 和 amountFilter 是当前方言的订单范围条件。
-	where, args, clean, amountFilter := r.orderScope(filter, "amount")
-	// rows、err 是城市聚合查询结果及错误。
-	rows, err := r.store.Analytics.QueryContext(ctx, `
-		SELECT receiver_city, COUNT(DISTINCT order_id), COALESCE(SUM(`+clean+`),0)
-		FROM orders `+where+amountFilter+`
-		  AND receiver_city IS NOT NULL AND receiver_city != ''
-		GROUP BY receiver_city ORDER BY COUNT(DISTINCT order_id) DESC LIMIT 50`, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	// records 是数据库按城市返回的聚合记录。
-	records := make([]analyticsapp.CityRecord, 0)
-	for rows.Next() {
-		// record 是当前城市的聚合字段。
-		var record analyticsapp.CityRecord
-		if // err 是当前城市记录读取错误。
-		err := rows.Scan(&record.City, &record.Count, &record.Amount); err != nil {
-			return nil, err
-		}
-		records = append(records, record)
-	}
-	return records, rows.Err()
+	return r.cityAmounts(ctx, filter)
 }
 
-// QueryItem 返回按商品标识聚合的结果。
+// QueryItem 按 filter 的商品标识以整数分聚合，返回兼容元字段。
 func (r *AnalyticsRepository) QueryItem(ctx context.Context, filter analyticsapp.Filter) ([]analyticsapp.ItemRecord, error) {
-	// where、args、clean 和 amountFilter 是当前方言的订单范围条件。
-	where, args, clean, amountFilter := r.orderScope(filter, "amount")
-	// rows、err 是商品聚合查询结果及错误。
-	rows, err := r.store.Analytics.QueryContext(ctx, `
-		SELECT item_id, COUNT(DISTINCT order_id), COALESCE(SUM(`+clean+`),0), COALESCE(AVG(`+clean+`),0)
-		FROM orders `+where+amountFilter+`
-		  AND item_id IS NOT NULL AND item_id != ''
-		GROUP BY item_id ORDER BY COUNT(DISTINCT order_id) DESC LIMIT 20`, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	// records 是数据库按商品返回的聚合记录。
-	records := make([]analyticsapp.ItemRecord, 0)
-	for rows.Next() {
-		// record 是当前商品的聚合字段。
-		var record analyticsapp.ItemRecord
-		if // err 是当前商品记录读取错误。
-		err := rows.Scan(&record.ItemID, &record.Count, &record.TotalAmount, &record.AvgAmount); err != nil {
-			return nil, err
-		}
-		records = append(records, record)
-	}
-	return records, rows.Err()
+	return r.itemAmounts(ctx, filter)
 }
 
-// CountValidOrders 返回有效订单总数。
+// CountValidOrders 对 filter 范围逐单校验金额，返回有效订单数量。
 func (r *AnalyticsRepository) CountValidOrders(ctx context.Context, filter analyticsapp.Filter) (int, error) {
-	// where、args、clean 和 amountFilter 是当前方言的订单范围条件。
-	where, args, _, amountFilter := r.orderScope(filter, "orders.amount")
-	// total 是数据库返回的有效订单数量。
-	var total int
-	// err 是有效订单总数查询错误。
-	err := r.store.Analytics.QueryRowContext(ctx, `SELECT COUNT(*) FROM orders `+where+amountFilter, args...).Scan(&total)
-	return total, err
+	// rows、err 保存有效订单和查询错误。
+	rows, err := r.amountRows(ctx, filter)
+	return len(rows), err
 }
 
 // ListValidOrders 返回有效订单分页明细。
 func (r *AnalyticsRepository) ListValidOrders(ctx context.Context, filter analyticsapp.Filter, limit, offset int) ([]analyticsapp.ValidOrderRecord, error) {
-	// where、args、clean 和 amountFilter 是当前方言的订单范围条件。
-	where, args, _, amountFilter := r.orderScope(filter, "orders.amount")
-	args = append(args, limit, offset)
+	// where、args 保存用户范围条件，金额在分页前统一以整数解析校验。
+	where, args, _, _ := r.orderScope(filter, "orders.amount")
 	// rows、err 是有效订单分页查询结果及错误。
 	rows, err := r.store.Analytics.QueryContext(ctx, `
 		SELECT orders.order_id, COALESCE(orders.item_id,''), COALESCE(item_info.item_title,''),
 		       COALESCE(item_info.item_detail,''), COALESCE(orders.buyer_id,''), COALESCE(orders.quantity,'1'),
 		       orders.amount, COALESCE(orders.order_status,'unknown'), COALESCE(orders.cookie_id,''), orders.created_at
 		FROM orders LEFT JOIN item_info ON item_info.cookie_id=orders.cookie_id AND item_info.item_id=orders.item_id
-		`+where+amountFilter+` ORDER BY orders.created_at DESC LIMIT ? OFFSET ?`, args...)
+		`+where+` ORDER BY orders.created_at DESC`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -238,46 +148,42 @@ func (r *AnalyticsRepository) ListValidOrders(ctx context.Context, filter analyt
 		err := rows.Scan(&record.OrderID, &record.ItemID, &record.ItemTitle, &record.ItemDetail, &record.BuyerID, &record.Quantity, &record.Amount, &record.Status, &record.CookieID, &record.CreatedAt); err != nil {
 			return nil, err
 		}
-		records = append(records, record)
-	}
-	return records, rows.Err()
-}
-
-// QuerySalesStatus 返回销售统计所需的按原始状态聚合结果；状态集合由应用层通过 filter.Statuses 传入（含已发货/已完成/已取消及其数字码别名）。
-func (r *AnalyticsRepository) QuerySalesStatus(ctx context.Context, filter analyticsapp.Filter) ([]analyticsapp.StatusRecord, error) {
-	// where、args、clean 和 amountFilter 是当前方言的订单范围条件。
-	where, args, clean, amountFilter := r.orderScope(filter, "amount")
-	// rows、err 是按原始状态聚合的查询结果及错误。
-	rows, err := r.store.Analytics.QueryContext(ctx, `
-		SELECT COALESCE(order_status,'unknown'), COUNT(DISTINCT order_id), COALESCE(SUM(`+clean+`),0)
-		FROM orders `+where+amountFilter+`
-		GROUP BY order_status`, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	// records 是数据库按原始状态返回的聚合记录。
-	records := make([]analyticsapp.StatusRecord, 0)
-	for rows.Next() {
-		// record 是当前状态的聚合字段。
-		var record analyticsapp.StatusRecord
-		if // err 是当前状态记录读取错误。
-		err := rows.Scan(&record.Status, &record.Count, &record.Amount); err != nil {
-			return nil, err
+		// amountErr 保存金额格式或上限错误，异常订单不占用分页名额。
+		if _, amountErr := money.ParseOrderAmountCents(record.Amount); amountErr != nil {
+			continue
 		}
 		records = append(records, record)
 	}
-	return records, rows.Err()
+	if rows.Err() != nil {
+		return nil, rows.Err()
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	if offset >= len(records) {
+		return []analyticsapp.ValidOrderRecord{}, nil
+	}
+	records = records[offset:]
+	if limit >= 0 && len(records) > limit {
+		records = records[:limit]
+	}
+	return records, nil
 }
 
-// QuerySalesDaily 返回销售统计按日聚合所需的原始订单记录（订单号、金额、状态、创建时间），不含商品连接，仅按用户本地日期归属。
+// QuerySalesStatus 保留历史查询 Port，以整数分聚合 filter 范围内的原始状态。
+func (r *AnalyticsRepository) QuerySalesStatus(ctx context.Context, filter analyticsapp.Filter) ([]analyticsapp.StatusRecord, error) {
+	return r.statusAmounts(ctx, filter)
+}
+
+// QuerySalesDaily 返回 filter 范围的订单与已售成本快照，成本按用户、账号、订单同时关联，不读取卡密正文。
 func (r *AnalyticsRepository) QuerySalesDaily(ctx context.Context, filter analyticsapp.Filter) ([]analyticsapp.SalesDailyRecord, error) {
-	// where、args 和 amountFilter 是当前方言的订单范围条件；按日聚合在应用层解析金额，此处不复用 SQL 金额清洗。
-	where, args, _, amountFilter := r.orderScope(filter, "amount")
+	// where、args 保存订单范围，金额由应用服务统一整数解析。
+	where, args, _, _ := r.orderScope(filter, "amount")
 	// rows、err 是销售订单原始记录查询结果及错误。
 	rows, err := r.store.Analytics.QueryContext(ctx, `
-		SELECT order_id, amount, COALESCE(order_status,'unknown'), created_at
-		FROM orders `+where+amountFilter, args...)
+		SELECT order_id, COALESCE(amount,''), COALESCE(order_status,'unknown'), COALESCE(created_at,''),
+		COALESCE((SELECT SUM(s.cost_cents) FROM card_sale_records s WHERE s.status='sold' AND s.order_id=orders.order_id AND s.cookie_id=orders.cookie_id AND EXISTS(SELECT 1 FROM cookies c WHERE c.id=orders.cookie_id AND c.user_id=s.user_id)),0)
+		FROM orders `+where, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -288,7 +194,7 @@ func (r *AnalyticsRepository) QuerySalesDaily(ctx context.Context, filter analyt
 		// record 是当前订单的原始统计字段。
 		var record analyticsapp.SalesDailyRecord
 		if // err 是当前销售订单记录读取错误。
-		err := rows.Scan(&record.OrderID, &record.Amount, &record.Status, &record.CreatedAt); err != nil {
+		err := rows.Scan(&record.OrderID, &record.Amount, &record.Status, &record.CreatedAt, &record.CostCents); err != nil {
 			return nil, err
 		}
 		records = append(records, record)

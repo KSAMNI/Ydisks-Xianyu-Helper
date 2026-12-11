@@ -48,6 +48,9 @@ test('Dashboard 派生数据覆盖空值、零值和名称截断分支',
     expect(getTrendPercent({ ...analytics, revenue_stats: { total_amount: 50, total_orders: 1 } }, analytics)).toBe('+400.0%');
     expect(getRangeLabel({ range: 'today' } as never)).toBe('今天');
     expect(getRangeLabel({ range: 'custom' } as never)).toBe('自定义');
+    // 本周与本月是新增的本地自然周/月快捷范围，标签必须与按钮一致。
+    expect(getRangeLabel({ range: 'week' } as never)).toBe('本周');
+    expect(getRangeLabel({ range: 'month' } as never)).toBe('本月');
     expect(getRangeLabel({ range: 'unknown' } as never)).toBe('所选范围');
     expect(getMaxProductSales([])).toBe(1);
     expect(getMaxProductSales([{ name: 'x', sales: 4 }])).toBe(4);

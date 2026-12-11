@@ -44,6 +44,8 @@ func (e *ValidationError) Error() string {
 
 // Card 是应用层使用的完整卡券组模型，与数据库行和 HTTP DTO 解耦。
 type Card struct {
+	// UnitCostCents 是每条 data/API 卡密的非负单位成本，单位分；零表示未设置，独立于发货规则。
+	UnitCostCents int64
 	// ID 是卡券组的持久化标识。
 	ID int64
 	// Name 是用户可见的卡券组名称。
@@ -82,6 +84,8 @@ type Card struct {
 
 // Draft 是创建或更新卡券组时允许提交的业务字段。
 type Draft struct {
+	// UnitCostCents 是可编辑单位成本，单位分；nil 表示更新时保留原成本，创建时默认零。
+	UnitCostCents *int64
 	// Name 是用户可见的卡券组名称。
 	Name string
 	// Type 是 text、data、image 或历史兼容的 api 类型。
@@ -259,6 +263,9 @@ func (s *Service) Update(ctx context.Context, userID, cardID int64, draft Draft)
 	if err != nil {
 		return err
 	}
+	if draft.UnitCostCents == nil {
+		draft.UnitCostCents = &existing.UnitCostCents
+	}
 	if draft.Type == "api" {
 		// normalized、normalizeErr 合并脱敏编辑请求与数据库中未展示的旧模板。
 		normalized, normalizeErr := normalizeAPIConfig(draft.APIConfig, existing.APIConfig)
@@ -316,6 +323,9 @@ func (s *Service) Update(ctx context.Context, userID, cardID int64, draft Draft)
 
 // validateDataMetadataDraft 校验数据卡元数据字段，允许库存已经耗尽时继续改名或切换状态。
 func validateDataMetadataDraft(draft Draft) error {
+	if draft.UnitCostCents != nil && *draft.UnitCostCents < 0 {
+		return &ValidationError{Message: "单位成本必须是非负整数分"}
+	}
 	if draft.Name == "" || draft.Type != "data" {
 		return &ValidationError{Message: "名称和类型不能为空"}
 	}
@@ -404,6 +414,9 @@ func (s *Service) ownedCardFull(ctx context.Context, userID, cardID int64) (Card
 
 // validateDraft 校验类型、必填内容和延迟范围，保持创建与更新使用同一套规则。
 func validateDraft(draft Draft) error {
+	if draft.UnitCostCents != nil && *draft.UnitCostCents < 0 {
+		return &ValidationError{Message: "单位成本必须是非负整数分"}
+	}
 	if draft.Name == "" || draft.Type == "" {
 		return &ValidationError{Message: "名称和类型不能为空"}
 	}
@@ -447,8 +460,14 @@ func cardFromDraft(cardID, userID int64, draft Draft) Card {
 	if draft.Type != "image" {
 		draft.ImageURL, draft.ImagePath = "", ""
 	}
+	// costCents 保存明确提交的非负分成本；创建或历史客户端未提供时默认零。
+	costCents := int64(0)
+	if draft.UnitCostCents != nil {
+		costCents = *draft.UnitCostCents
+	}
 	return Card{
-		ID: cardID, Name: draft.Name, Type: draft.Type, APIConfig: draft.APIConfig,
+		UnitCostCents: costCents,
+		ID:            cardID, Name: draft.Name, Type: draft.Type, APIConfig: draft.APIConfig,
 		TextContent: draft.TextContent, DataContent: draft.DataContent, ImageURL: draft.ImageURL, ImagePath: draft.ImagePath,
 		Description: draft.Description, Enabled: draft.Enabled, DelaySeconds: draft.DelaySeconds,
 		IsMultiSpec: draft.IsMultiSpec, SpecName: draft.SpecName, SpecValue: draft.SpecValue, UserID: userID,

@@ -32,6 +32,8 @@ export const useOrderQuery = (options: OrderQueryOptions = { pageSize: 20 }): Or
   const [totalPages, setTotalPages] = useState(1);
   // loading 表示当前订单查询是否正在执行。
   const [loading, setLoading] = useState(false);
+  // listNotice/setListNotice 保存本地刷新结果，与平台同步进度分开。
+  const [listNotice, setListNotice] = useState<string | null>(null);
   // orderGeneration 隔离筛选变化和手动刷新的旧订单响应。
   const orderGeneration = useRef(0);
   // orderAbort 保存当前订单查询的取消控制器。
@@ -42,7 +44,8 @@ export const useOrderQuery = (options: OrderQueryOptions = { pageSize: 20 }): Or
   // loadOrders 按当前筛选条件加载订单并取消上一轮请求。
   const loadOrders = useCallback(
     // 订单加载回调读取当前筛选条件并更新列表。
-    async () => {
+    // notify 为真表示用户主动刷新，需要展示本地读取的结果提示。
+    async (notify = false) => {
     // generation 标记本次订单查询请求的代次。
     const generation = ++orderGeneration.current;
     orderAbort.current?.abort();
@@ -50,14 +53,17 @@ export const useOrderQuery = (options: OrderQueryOptions = { pageSize: 20 }): Or
     const controller = new AbortController();
     orderAbort.current = controller;
     setLoading(true);
+    setListNotice(notify ? '正在读取本地订单列表…' : null);
     try {
       // result 是当前筛选条件下的分页订单结果。
       const result = await getOrders(accountFilter || undefined, filter, page, options.pageSize, debouncedSearch, { signal: controller.signal });
       if (!isCurrentOrderRequest(generation, orderGeneration.current)) return;
       setOrders(result.data);
       setTotalPages(result.total_pages);
+      if (notify) setListNotice(`当前列表已刷新，共 ${result.data.length} 条订单；未向闲鱼发起同步。`);
     } catch (error /* 订单查询异常 */) {
       if (isCurrentOrderRequest(generation, orderGeneration.current) && !controller.signal.aborted) {
+        setListNotice(error instanceof Error ? `本地列表读取失败：${error.message}` : '本地列表读取失败，请稍后重试');
         console.error('加载订单失败:', error);
       }
     } finally {
@@ -66,6 +72,9 @@ export const useOrderQuery = (options: OrderQueryOptions = { pageSize: 20 }): Or
     },
     [accountFilter, debouncedSearch, filter, options.pageSize, page],
   );
+
+  // refreshOrders 由刷新按钮触发，只重新查询当前本地分页并给出完成反馈。
+  const refreshOrders = useCallback(/* 手动刷新不创建任何平台任务。 */ () => loadOrders(true), [loadOrders]);
 
   // useEffect 防抖搜索输入，避免每次键入都立即请求服务端。
   useEffect(
@@ -226,6 +235,8 @@ export const useOrderQuery = (options: OrderQueryOptions = { pageSize: 20 }): Or
     totalPages,
     loading,
     loadOrders,
+    refreshOrders,
+    listNotice,
     accountName,
     accountNickname,
     getItemNameById,

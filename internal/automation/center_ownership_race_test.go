@@ -62,6 +62,7 @@ func TestCenter_OwnershipRepairBetweenFactsAndRun(t *testing.T) {
 	}
 	// task 是已通过早期角色识别但在排队后失去订单归属的历史任务副本。
 	task := Task{Source: "ws", AccountID: "cid", OrderID: "race-order", ItemID: "race-item", BuyerID: "cid", ChatID: "old-chat", TriggerType: TriggerBuyerReviewed}
+	seedAfterSaleSellerEvidence(t, store, task)
 	// handleErr 必须阻止迁移完成后的旧运行创建。
 	handleErr := center.HandleTask(ctx, task)
 	if !repaired || !errors.Is(handleErr, db.ErrForbidden) || len(sender.texts) != 0 {

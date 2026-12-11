@@ -153,14 +153,16 @@ export const getTrendPercent = (analytics: OrderAnalytics | null, previousAnalyt
   return `${percent >= 0 ? '+' : ''}${percent.toFixed(1)}%`;
 };
 
-/** 返回时间范围选择器显示文本。 */
+/** 返回时间范围选择器显示文本；未知范围键回退为“所选范围”，保证标签永不空白。 */
 export const getRangeLabel = (selection: DashboardRangeSelection): string => {
-  // labels 是时间范围到中文展示文本的映射。
+  // labels 是时间范围键到中文展示文本的映射；week 对应本地周一至今天，month 对应本地月初至今天。
   const labels: Record<TimeRange, string> = {
     today: '今天',
     yesterday: '昨天',
+    week: '本周',
     '3days': '三天内',
     '7days': '7天内',
+    month: '本月',
     '30days': '一个月内',
     custom: '自定义',
   };

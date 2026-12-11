@@ -447,6 +447,7 @@ func TestBuyerReviewedGiftPersistsConsumedCardOnUncertainEcho(t *testing.T) {
 	center := New(store, testSenderProvider{sender: sender}, nil)
 	// task 保存买家评价事件携带的订单、商品和会话事实。
 	task := Task{Source: "ws", AccountID: "cid", TriggerType: TriggerBuyerReviewed, OrderID: "review-proof-order", ItemID: "review-item", ChatID: "chat", BuyerID: "buyer", Quantity: "1"}
+	seedAfterSaleSellerEvidence(t, store, task)
 	// runErr 保存预期的人工核对错误；该错误不能导致库存恢复后再次领卡。
 	runErr := center.HandleTask(ctx, task)
 	if !errors.Is(runErr, errAutomationNeedsReview) {
@@ -585,6 +586,7 @@ func TestReviewAutomationsDoNotRequireOrderDetail(t *testing.T) {
 	for i, trigger := range []string{TriggerBuyerReviewed, TriggerReviewMissingTimeout} {
 		// task 用于本次流程后续判断的任务
 		task := Task{Source: "ws", AccountID: "cid", TriggerType: trigger, OrderID: fmt.Sprintf("review-no-detail-%d", i), ChatID: "chat", BuyerID: "buyer", Raw: map[string]any{"attempt": 1}}
+		seedAfterSaleSellerEvidence(t, store, task)
 		if // err 用于本次流程后续判断的err
 		err := center.HandleTask(ctx, task); err != nil {
 			t.Fatalf("%s should not fetch order detail: %v", trigger, err)
@@ -1210,6 +1212,7 @@ func TestCenterBuyerReviewedFirstEventRecordsReviewTime(t *testing.T) {
 	sender := &testSender{}
 	// center 用于本次流程后续判断的center
 	center := New(store, testSenderProvider{sender: sender}, nil)
+	seedAfterSaleSellerEvidence(t, store, Task{AccountID: "cid", ItemID: "item-review"})
 	if // err 用于本次流程后续判断的err
 	err := center.HandleTask(ctx, Task{
 		Source: "ws", AccountID: "cid", TriggerType: TriggerBuyerReviewed,
@@ -2471,6 +2474,7 @@ func TestCenterSkipsWebSocketOrderEventWithoutIdempotencyKey(t *testing.T) {
 	if len(sender.texts) != 0 {
 		t.Fatalf("空防重键 WebSocket 事件不得触发发送动作: %v", sender.texts)
 	}
+	seedAfterSaleSellerEvidence(t, store, Task{AccountID: "cid", OrderID: "platform-order", ChatID: "chat", BuyerID: "buyer"})
 	// updateKeyErr 是只有平台业务键、尚未解析出订单 ID 的合法付款事件处理错误。
 	updateKeyErr := center.HandleTask(ctx, Task{Source: "ws", AccountID: "cid", TriggerType: TriggerBuyerReviewed, ChatID: "chat", BuyerID: "buyer", UpdateKey: "chat:platform-order:10:BUYER_RATE_SELLER:26"})
 	if updateKeyErr != nil {

@@ -59,6 +59,8 @@ export interface AccountDetail {
 	// 账号级计划任务
 	/** 是否启用自动评价。 */
 	auto_rate_enabled?: boolean;
+	/** 买家本地确认收货后是否自动求小红花，旧摘要缺省时按关闭处理。 */
+	auto_flower_enabled?: boolean;
 	/** 自动评价使用的文案。 */
 	rate_content?: string;
 	/** 是否启用每日擦亮。 */
@@ -79,6 +81,8 @@ export interface AccountTaskSettings {
 	account_id: string;
 	/** 是否启用自动评价。 */
 	auto_rate_enabled: boolean;
+	/** 是否开启收货后自动求花，旧配置缺省时保持关闭。 */
+	auto_flower_enabled?: boolean;
 	/** 自动评价文案。 */
 	rate_content: string;
 	/** 是否启用每日擦亮。 */

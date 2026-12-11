@@ -1,11 +1,14 @@
 import { useCallback,useEffect,useRef,useState,type Dispatch,type SetStateAction } from 'react';
 import type { Order } from './api';
-import { deleteOrder,manualShipOrder,orderSyncErrorMessage,syncOrders,syncSingleOrder,updateOrder } from './api';
+import { deleteOrder,getOrderRefreshJob,manualShipOrder,orderSyncErrorMessage,syncOrders,syncSingleOrder,updateOrder } from './api';
 import { OrderRefreshStillRunningError } from './refreshErrors';
 import { formatOrderSyncResult,formatSingleSyncResult } from './syncResult';
 
 // OrderShipMode 表示订单发货操作的两种业务模式。
 export type OrderShipMode = 'status_only' | 'full_delivery';
+
+/** OrderSyncStage 是平台同步的真实任务阶段与本地列表收尾阶段，不表示完成百分比。 */
+export type OrderSyncStage = 'idle' | 'starting' | 'queued' | 'running' | 'reloading' | 'succeeded' | 'partial_failure' | 'background' | 'failed';
 
 // OrderShipResult 描述订单发货弹窗展示的结果信息。
 export interface OrderShipResult {
@@ -59,6 +62,16 @@ export interface OrderActionsState {
   setSyncNotice: Dispatch<SetStateAction<string | null>>;
   // deletingOrderId 保存当前正在删除的订单号。
   deletingOrderId: string | null;
+  // syncStage 表示当前平台同步阶段，不混用本地列表刷新状态。
+  syncStage: OrderSyncStage;
+  // syncLoading 阻止在当前同步收束前重复创建任务。
+  syncLoading: boolean;
+  // syncJobId 是待核对的既有后台任务标识，仅供本地状态查询。
+  syncJobId: string;
+  // syncChecking 表示正在查询既有后台状态，不触发平台同步。
+  syncChecking: boolean;
+  // checkSyncStatus 查询仍在后台运行的同一任务并收尾列表。
+  checkSyncStatus: () => Promise<void>;
   // handleSync 同步当前筛选条件下的订单。
   handleSync: () => Promise<void>;
   // handleShip 打开发货弹窗并选择待发货订单。
@@ -117,6 +130,18 @@ export const useOrderActions = ({ orders, page, accountFilter, filter, searchTex
   const [deletingOrderId, setDeletingOrderId] = useState<string | null>(null);
   // syncGeneration 区分连续发起的批量刷新，旧任务完成后不得覆盖最新一次用户操作的列表和提示。
   const syncGeneration = useRef(0);
+  // syncStage/setSyncStage 保存真实同步阶段与更新器。
+  const [syncStage, setSyncStage] = useState<OrderSyncStage>('idle');
+  // syncLoading/setSyncLoading 保存当前同步的界面忙碌状态。
+  const [syncLoading, setSyncLoading] = useState(false);
+  // syncJobId/setSyncJobId 保存服务端已创建的任务，避免重新提交。
+  const [syncJobId, setSyncJobId] = useState('');
+  // syncChecking/setSyncChecking 保存单次后台状态核对的忙碌状态。
+  const [syncChecking, setSyncChecking] = useState(false);
+  // syncBusy 同步防止同一事件循环重复点击，直到当前请求收束才释放。
+  const syncBusy = useRef(false);
+  // checkingBusy 防止并发核对同一后台任务，不拥有平台 worker。
+  const checkingBusy = useRef(false);
 
   // shipGeneration 绑定当前发货弹窗；关闭、换单或卸载会使旧结果失效，平台动作本身继续完成。
   const shipGeneration = useRef(0);
@@ -140,37 +165,96 @@ export const useOrderActions = ({ orders, page, accountFilter, filter, searchTex
     return /* 离开本页使旧删除无法递减新页码、刷新旧列表或清理新请求。 */ () => { deleteGeneration.current += 1; };
   }, [accountFilter, filter, page, searchText]);
 
-  // 筛选切换或卸载时使旧同步代次失效；后台任务继续执行，其晚到结果不能刷新旧列表或提示用户。
-  useEffect(/* 同步结果归属于当前账号与状态筛选，cleanup 结束该筛选上下文的所有旧代次。 */ () => {
-    return () => { syncGeneration.current += 1; }; // 清理当前筛选上下文，不创建新的后台同步任务。
+  // 筛选切换使旧同步展示失效，但不取消已交给服务端的任务。
+  useEffect(/* 当前同步反馈只归属于提交时的账号和状态范围。 */ () => {
+    setSyncStage('idle');
+    setSyncJobId('');
+    setSyncNotice(null);
+    return /* 过期结果不能刷新切换后的列表或提示。 */ () => { syncGeneration.current += 1; };
   }, [accountFilter, filter]);
 
-  // handleSync 同步当前筛选条件下的订单并刷新列表。
-  const handleSync = useCallback(/* syncAction 执行当前筛选条件下的订单同步。 */ async () => {
-		// generation 是本次批量同步的代次；仅仍为最新代次的结果允许更新界面。
-		const generation = ++syncGeneration.current;
+  // handleSync 串行创建一个平台同步任务，真实状态由既有轮询回报。
+  const handleSync = useCallback(/* 用户点击从闲鱼同步时创建任务并显示全过程。 */ async () => {
+    if (syncBusy.current || syncStage === 'background') return;
+    syncBusy.current = true;
+    // generation 绑定提交时的筛选上下文，旧结果不能作用于新列表。
+    const generation = ++syncGeneration.current;
+    setSyncLoading(true);
+    setSyncStage('starting');
+    setSyncJobId('');
+    setSyncNotice('正在创建闲鱼订单同步任务…');
     try {
-      // result 保存订单同步接口返回的结果说明。
-      const result = await syncOrders(accountFilter || undefined, filter);
-			if (generation !== syncGeneration.current) return;
+      // result 是服务端同步结果；onStatus 只消费已有本地任务轮询。
+      const result = await syncOrders(accountFilter || undefined, filter, {
+        onStatus: /* status 是服务端阶段，jobId 是已创建任务号。 */ (status, jobId) => {
+          if (generation !== syncGeneration.current || !mounted.current) return;
+          setSyncJobId(jobId);
+          if (status === 'queued' || status === 'running') {
+            setSyncStage(status);
+            setSyncNotice(status === 'queued' ? '同步任务已排队，等待后台处理…' : '后台正在从闲鱼同步订单；为避免风控会按账号间隔处理，请勿重复点击。');
+          }
+        },
+      });
+      if (generation !== syncGeneration.current || !mounted.current) return;
+      setSyncStage('reloading');
+      setSyncNotice('平台同步已完成，正在更新当前列表…');
       await loadOrders();
-			if (generation !== syncGeneration.current) return;
-      // message 依据结构化失败和恢复统计生成，避免旧后端成功文案掩盖未完成项。
-      const message = formatOrderSyncResult(result);
-      if (message) alert(message);
-    } catch (/* error 表示订单同步请求异常。 */ error: unknown) {
-			if (generation !== syncGeneration.current) return;
+      if (generation !== syncGeneration.current || !mounted.current) return;
+      // message 保留新增、更新、恢复和失败统计，无变化也明确给出结果。
+      const message = formatOrderSyncResult(result) || '同步完成；平台未返回需要更新的订单。';
+      setSyncStage(result.partial_failure || (result.summary?.failed ?? 0) > 0 ? 'partial_failure' : 'succeeded');
+      setSyncNotice(message);
+      alert(message);
+    } catch (/* error 是任务创建、轮询或收尾失败，不自动重新提交平台任务。 */ error: unknown) {
+      if (generation !== syncGeneration.current || !mounted.current) return;
       if (error instanceof OrderRefreshStillRunningError) {
-        // 后台任务仍在运行且已入库前序订单页：刷新列表展示已同步部分，并说明任务未被取消，不当作失败。
+        setSyncJobId(error.jobId);
         await loadOrders();
-        if (generation !== syncGeneration.current) return;
+        if (generation !== syncGeneration.current || !mounted.current) return;
+        setSyncStage('background');
+        setSyncNotice(`${error.message} 可点击“查看后台状态”，不会再次访问闲鱼创建任务。`);
         alert(error.message);
         return;
       }
-      console.error('同步订单失败:', error);
+      setSyncStage('failed');
+      setSyncNotice(orderErrorMessage(error, '同步失败，请核对后重试'));
       alert(orderErrorMessage(error, '同步失败，请重试'));
+    } finally {
+      syncBusy.current = false;
+      if (mounted.current) setSyncLoading(false);
     }
-  }, [accountFilter, filter, loadOrders]);
+  }, [accountFilter, filter, loadOrders, syncStage]);
+
+  // checkSyncStatus 仅核对现有 job 的本地状态，不重新执行平台同步。
+  const checkSyncStatus = useCallback(/* 用户查询超出前端等待预算的既有任务。 */ async () => {
+    if (!syncJobId || checkingBusy.current) return;
+    checkingBusy.current = true;
+    // generation 标记核对时的筛选上下文，切换后忽略旧结果。
+    const generation = syncGeneration.current;
+    setSyncChecking(true);
+    try {
+      // job 是持久化后台任务，GET 请求不触发 MTOP。
+      const job = await getOrderRefreshJob(syncJobId);
+      if (generation !== syncGeneration.current || !mounted.current) return;
+      if (job.status === 'succeeded' && job.result) {
+        setSyncStage('reloading');
+        await loadOrders();
+        if (generation !== syncGeneration.current || !mounted.current) return;
+        setSyncStage(job.result.partial_failure || (job.result.summary?.failed ?? 0) > 0 ? 'partial_failure' : 'succeeded');
+        setSyncNotice(formatOrderSyncResult(job.result) || '后台同步已完成；没有需要更新的订单。');
+      } else if (job.status === 'failed' || job.status === 'cancelled') {
+        setSyncStage('failed');
+        setSyncNotice(job.errorMessage || (job.status === 'cancelled' ? '后台同步已取消' : '后台同步失败'));
+      } else {
+        setSyncNotice(job.status === 'queued' ? '后台任务仍在排队，请稍后查看。' : '后台任务仍在运行，请稍后查看；没有重新提交同步。');
+      }
+    } catch (/* error 仅表示本地状态查询失败，不能推断平台任务已终止。 */ error) {
+      if (generation === syncGeneration.current && mounted.current) setSyncNotice(orderErrorMessage(error, '后台状态查询失败，请稍后再查看'));
+    } finally {
+      checkingBusy.current = false;
+      if (mounted.current) setSyncChecking(false);
+    }
+  }, [loadOrders, syncJobId]);
 
   // handleShip 打开发货弹窗并选择待发货订单。
   const handleShip = useCallback(/* shipAction 打开发货弹窗并保存订单号。 */ (orderId: string) => {
@@ -191,6 +275,21 @@ export const useOrderActions = ({ orders, page, accountFilter, filter, searchTex
     try {
       // response 保存订单批量发货接口响应。
       const response = await manualShipOrder([shipOrderId], mode);
+      if (generation !== shipGeneration.current) return;
+      if (response.results?.[0]?.status === 'needs_confirmation') {
+        if (!confirm(`${response.results[0].message}\n确认已经核对并仍要完整发货？可能重复发送卡密。`)) {
+          setShipResult({ success: false, message: '已取消重复交付确认，未继续发货' });
+          return;
+        }
+        // confirmed 是明确二次确认后的结果，服务端仍保留未知结果和停单保护。
+        const confirmed = await manualShipOrder([shipOrderId], mode, true);
+        if (generation !== shipGeneration.current) return;
+        // confirmedResult 只属于当前发货弹窗，不自动重复任何不确定动作。
+        const confirmedResult = confirmed.results?.[0];
+        setShipResult({ success: !!confirmedResult?.success, message: confirmedResult?.message || '发货失败' });
+        if (confirmedResult?.success) void loadOrders();
+        return;
+      }
       if (generation !== shipGeneration.current) return;
       // result 保存当前订单的发货结果行。
       const result = response.results?.[0];
@@ -325,6 +424,11 @@ export const useOrderActions = ({ orders, page, accountFilter, filter, searchTex
     shipLoading,
     shipResult,
     syncingOrderId,
+    syncStage,
+    syncLoading,
+    syncJobId,
+    syncChecking,
+    checkSyncStatus,
     syncNotice,
     setSyncNotice,
     deletingOrderId,

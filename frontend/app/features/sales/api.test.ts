@@ -23,6 +23,7 @@ import { getSalesStats } from './api';
 const salesGetMock = vi.mocked(contractClient.GET);
 // transportPayload 是服务端销售统计的传输 DTO 样例，字段名与生成契约保持一致。
 const transportPayload = {
+  total_cost_cents: 400, gross_profit_cents: 2450, costed_orders: 2,
   sales_amount: 28.5, sales_orders: 4,
   received_amount: 16, received_orders: 2,
   refunded_amount: 5.25, refunded_orders: 1,
@@ -58,6 +59,9 @@ describe('sales stats API adapter', /* 销售统计 API 适配测试覆盖传输
     expect(result.daily.length).toBe(1);
     expect(result.daily[0].salesAmount).toBe(18.5);
     expect(result.daily[0].orderCount).toBe(3);
+    expect(result.totalCostCents).toBe(400);
+    expect(result.grossProfitCents).toBe(2450);
+    expect(result.costedOrders).toBe(2);
   });
 
   test('服务端省略按日明细时回退为空数组', /* 当前回调验证缺省字段的容错归一。 */ async () => {

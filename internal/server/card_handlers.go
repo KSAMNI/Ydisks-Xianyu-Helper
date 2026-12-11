@@ -15,6 +15,8 @@ import (
 
 // cardMutationRequest 是卡券创建与更新接口共用的具名请求 DTO。
 type cardMutationRequest struct {
+	// UnitCostCents 是非负整数分成本；省略时更新保留已有值，创建时默认零。
+	UnitCostCents *int64 `json:"unit_cost_cents"`
 	// Name 是用户可见的卡券组名称。
 	Name string `json:"name"`
 	// Type 是 text、data、image 或历史兼容的 api 类型。
@@ -300,7 +302,8 @@ func decodeCardDraft(r *http.Request) (cardsapp.Draft, error) {
 		imagePath = *request.ImagePath
 	}
 	return cardsapp.Draft{
-		Name: request.Name, Type: request.Type, APIConfig: apiConfig,
+		UnitCostCents: request.UnitCostCents,
+		Name:          request.Name, Type: request.Type, APIConfig: apiConfig,
 		TextContent: request.TextContent, DataContent: dataContent, DataContentSet: dataContentSet,
 		ImageURL: imageURL, ImageURLSet: request.ImageURL != nil, ImagePath: imagePath, ImagePathSet: request.ImagePath != nil,
 		ExpectedDataContent: expectedData, ExpectedDataContentSet: expectedDataSet,

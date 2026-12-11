@@ -23,6 +23,8 @@ const (
 	ReviewFactSourceWS = "ws"
 	// ReviewFactSourceHistory 表示事实来自平台会话历史回灌。
 	ReviewFactSourceHistory = "history"
+	// ReviewFactSourceManual 表示用户明确补发赠品的操作记录，不证明平台买家已评价。
+	ReviewFactSourceManual = "manual"
 )
 
 // OrderReviewFact 是一条评价系统卡片的分类事实，用于事后复盘“谁完成了评价”。
@@ -84,7 +86,7 @@ func (r *OrderReviewFacts) Record(ctx context.Context, fact OrderReviewFact) (bo
 		return false, fmt.Errorf("评价事实识别结果非法: %q", fact.Outcome)
 	}
 	switch fact.Source {
-	case ReviewFactSourceWS, ReviewFactSourceHistory:
+	case ReviewFactSourceWS, ReviewFactSourceHistory, ReviewFactSourceManual:
 	default:
 		return false, fmt.Errorf("评价事实来源非法: %q", fact.Source)
 	}

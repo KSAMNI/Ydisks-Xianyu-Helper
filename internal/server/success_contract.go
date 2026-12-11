@@ -348,6 +348,8 @@ type cookieDetailResponse struct {
 	HasCookie bool `json:"has_cookie"`
 	// AutoRateEnabled 表示自动评价计划是否启用。
 	AutoRateEnabled bool `json:"auto_rate_enabled"`
+	// AutoFlowerEnabled 表示求小红花任务是否启用，历史账号默认关闭。
+	AutoFlowerEnabled bool `json:"auto_flower_enabled"`
 	// RateContent 是自动评价文案。
 	RateContent string `json:"rate_content"`
 	// AutoPolishEnabled 表示自动擦亮计划是否启用。
@@ -630,6 +632,8 @@ type manualShipRequestDTO struct {
 	OrderIDs []string `json:"order_ids"`
 	// ShipMode 是发货模式。
 	ShipMode string `json:"ship_mode"`
+	// ConfirmPriorDelivery 仅表示操作者明确核对既有交付，不解除未知发送与整单停用保护。
+	ConfirmPriorDelivery bool `json:"confirm_prior_delivery"`
 }
 
 // qrVerificationRequestDTO 是扫码风控验证完成接口的具名请求 DTO。

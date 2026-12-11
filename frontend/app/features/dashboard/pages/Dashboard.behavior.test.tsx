@@ -2,6 +2,7 @@
 import { act,cleanup,fireEvent,render,screen } from '@testing-library/react';
 import React from 'react';
 import { afterEach,beforeEach,describe,expect,test,vi } from 'vitest';
+import { formatLocalDate } from '../../../../dateRange';
 import { getDashboardStats,getItems,getOrderAnalytics,getValidOrders } from '../api';
 import Dashboard from './Dashboard';
 
@@ -70,4 +71,27 @@ describe('Dashboard 自定义日期', /* 当前测试组验证草稿、校验与
     await flush();
     expect(analyticsMock).toHaveBeenCalledTimes(6);
   });
+
+  test('本周与本月按钮按本地周一和月初发起请求', /* 当前用例验证新增按钮切换后请求的起止日期。 */ async () => {
+    render(<Dashboard />);
+    await flush();
+    expect(analyticsMock).toHaveBeenCalledTimes(2);
+    // requestNow 是本周期望日期的计算基准，取自与页面相同的真实本地时间。
+    const requestNow = new Date();
+    // expectedWeekStart 是按本地日历独立推算的本周周一，不复用被测 helper，避免同源错误。
+    const expectedWeekStart = new Date(requestNow.getFullYear(), requestNow.getMonth(), requestNow.getDate(), 12);
+    expectedWeekStart.setDate(expectedWeekStart.getDate() - ((expectedWeekStart.getDay() + 6) % 7));
+    // expectedMonthStart 是本月 1 日的本地日期，用于校验本月范围起点。
+    const expectedMonthStart = new Date(requestNow.getFullYear(), requestNow.getMonth(), 1, 12);
+
+    fireEvent.click(screen.getByText('本周'));
+    await flush();
+    // 本轮第 3 次订单分析请求是本周期数据，起点必须是本周周一、终点是今天。
+    expect(analyticsMock.mock.calls[2][0]).toEqual({ start_date: formatLocalDate(expectedWeekStart), end_date: formatLocalDate(requestNow) });
+
+    fireEvent.click(screen.getByText('本月'));
+    await flush();
+    // 本轮第 5 次订单分析请求是本周期数据，起点必须是本月 1 日、终点是今天。
+    expect(analyticsMock.mock.calls[4][0]).toEqual({ start_date: formatLocalDate(expectedMonthStart), end_date: formatLocalDate(requestNow) });
+  } /* 测试回调断言新增快捷按钮按本地自然周与自然月计算请求日期。 */);
 });

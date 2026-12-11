@@ -250,6 +250,15 @@ func (c *connectionCoordinator) prepareRun(ctx context.Context, cancel context.C
 		a.logger.Info("账号在启动续期前已禁用")
 		return false, nil
 	}
+	// blockMessage、blockErr 是启动续期前的非敏感阻断结论，数据库失败也不得请求平台。
+	blockMessage, blockErr := a.tokenRiskBlockMessage(ctx, time.Now())
+	if blockErr != nil {
+		return false, blockErr
+	}
+	if blockMessage != "" {
+		a.setRuntimeState(RuntimeVerificationRequired, blockMessage)
+		return false, nil
+	}
 	a.startWSRecorder(ctx)
 	if a.renewer != nil {
 		if a.tryAPIRenew(ctx) {
@@ -308,7 +317,19 @@ func (c *connectionCoordinator) handleTokenAcquisitionFailure(ctx context.Contex
 	a.setRuntimeError(ctx, tokenErr)
 	if mtop.IsRiskVerificationErr(tokenErr) {
 		a.logger.Warn("闲鱼要求安全验证，停止本次消息登录", "err", tokenErr)
-		a.alertEvent(ctx, EventSecurityVerification, AlertLevelWarn, "闲鱼要求安全验证", "账号触发闲鱼风控验证（滑块/人脸等），重新扫码无效；请在网页版闲鱼通过风控后，复制 token 请求里的 Cookie 粘贴到账号设置。")
+		// risk、recordErr 是跨实例连续失败事实；持久化失败仍终止本次登录。
+		risk, recordErr := a.recordTokenRiskFailure(ctx, time.Now())
+		if recordErr != nil {
+			a.logger.Error("保存消息 Token 风控阻断失败", "err", recordErr)
+		}
+		if recordErr == nil && risk.HardBlocked {
+			// message 是硬阻断的用户提示，不含凭证。
+			message := "闲鱼连续两次要求安全验证，已停止自动重连。请完成平台验证后更新 Cookie、扫码登录或重新启用账号。"
+			a.setRuntimeState(RuntimeVerificationRequired, message)
+			a.alertEvent(ctx, EventSecurityVerification, AlertLevelCritical, "风控连续失败，已停止自动重连", message)
+		} else {
+			a.alertEvent(ctx, EventSecurityVerification, AlertLevelWarn, "闲鱼要求安全验证", "请在网页版闲鱼完成风控验证后更新 Cookie；持久化成功时 30 分钟内自动启动不会请求平台，再次风控将停止自动重连。")
+		}
 		return false, tokenErr
 	}
 	if mtop.IsSessionExpiredErr(tokenErr) {

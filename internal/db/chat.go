@@ -136,6 +136,36 @@ func (s *ChatStore) UpsertSession(ctx context.Context, session ChatSession) erro
 	return err
 }
 
+// ListSiblingSessionsByChatID 为 cookieID 查询同管理用户其他账号的 chatID 最小会话证据；ctx 控制取消。
+// 隐藏会话仍可证明归属，只返回账号与对端标识，不读取凭证、消息正文或其他用户资料。
+func (s *ChatStore) ListSiblingSessionsByChatID(ctx context.Context, cookieID, chatID string) ([]ChatSession, error) {
+	// accountID、chatKey 是去除空白后的本账号和会话定位键。
+	accountID, chatKey := strings.TrimSpace(cookieID), strings.TrimSpace(chatID)
+	if accountID == "" || chatKey == "" {
+		return nil, nil
+	}
+	// rows、queryErr 是同用户兄弟会话游标和查询失败；查询不依赖平台 UID 等于本地账号键。
+	rows, queryErr := s.DB.QueryContext(ctx, `SELECT cs.cookie_id,cs.chat_id,COALESCE(cs.buyer_id,'')
+		FROM chat_sessions cs JOIN cookies sibling ON sibling.id=cs.cookie_id JOIN cookies me ON me.id=?
+		WHERE me.user_id=sibling.user_id AND cs.chat_id=? AND cs.cookie_id<>?`, accountID, chatKey, accountID)
+	if queryErr != nil {
+		return nil, queryErr
+	}
+	defer rows.Close()
+	// result 保存最小会话证据，生命周期限于当前归属判断。
+	var result []ChatSession
+	for rows.Next() {
+		// row 是当前兄弟会话的非敏感定位信息。
+		var row ChatSession
+		// scanErr 是单行证据扫描错误，不允许返回不完整结果。
+		if scanErr := rows.Scan(&row.CookieID, &row.ChatID, &row.BuyerID); scanErr != nil {
+			return nil, scanErr
+		}
+		result = append(result, row)
+	}
+	return result, rows.Err()
+}
+
 // FindChatIDsByBuyerAndItem 查询账号下与买家、商品同时匹配的会话标识。
 // ctx 控制查询生命周期；cookieID、buyerID、itemID 共同限制匹配范围；隐藏会话仍返回，因为它仍可作为发货目标；结果按不同 chat_id 去重，交由应用层判断唯一性。
 func (s *ChatStore) FindChatIDsByBuyerAndItem(ctx context.Context, cookieID, buyerID, itemID string) ([]string, error) {

@@ -94,10 +94,11 @@ func (o *Orders) RecoverSoldOwnership(ctx context.Context, userID int64, cookieI
 	if !expected.Owned || userID <= 0 {
 		return ErrForbidden
 	}
-	if expected.OrderID == "" || expected.CookieID == "" || expected.ItemID == "" || expected.BuyerID == "" ||
+	// itemID 是真实卖家已售响应提供的商品标识，旧买家副本可未记录商品或误记对端为买家。
+	itemID := strings.TrimSpace(options.ItemID)
+	if expected.OrderID == "" || expected.CookieID == "" || itemID == "" ||
 		expected.Version <= 0 || strings.TrimSpace(cookieID) == "" || cookieID == expected.CookieID ||
-		expected.BuyerID != expected.CookieID || options.BuyerID != expected.BuyerID ||
-		strings.TrimSpace(options.ItemID) != expected.ItemID || (options.CookieID != "" && options.CookieID != cookieID) {
+		options.BuyerID != expected.CookieID || (expected.ItemID != "" && itemID != expected.ItemID) || (options.CookieID != "" && options.CookieID != cookieID) {
 		return ErrOrderConflict
 	}
 	if options.ChatID != "" || (options.SystemShipped != nil && *options.SystemShipped) {
@@ -118,7 +119,7 @@ func (o *Orders) RecoverSoldOwnership(ctx context.Context, userID int64, cookieI
 	}
 	// result、err 保存旧 cookie、版本及事实完全匹配时的写锁占有结果，防止慢核验覆盖新归属。
 	result, err := transaction.ExecContext(ctx, `UPDATE orders SET version=version+1
-		WHERE order_id=? AND cookie_id=? AND version=? AND item_id=? AND buyer_id=?
+		WHERE order_id=? AND cookie_id=? AND version=? AND COALESCE(item_id,'')=? AND COALESCE(buyer_id,'')=?
 		AND (CASE WHEN deleted_at IS NOT NULL THEN 1 ELSE 0 END)=?`,
 		expected.OrderID, expected.CookieID, expected.Version, expected.ItemID, expected.BuyerID, boolToInt(expected.Deleted))
 	if err != nil {

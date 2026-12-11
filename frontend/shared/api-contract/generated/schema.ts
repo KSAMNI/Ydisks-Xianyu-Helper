@@ -1669,6 +1669,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orders/{order_id}/ownership-approval": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        /** 查询订单的人工改挂确认 */
+        get: operations["getApiV1OrderOwnershipApproval"];
+        /**
+         * 明确确认订单改挂到同用户真实卖家账号
+         * @description 只记录人工确认；实际改挂仍需目标账号已售同步的真实卖家证据，不调用平台查询猜测身份。
+         */
+        put: operations["putApiV1OrderOwnershipApproval"];
+        post?: never;
+        /** 撤销尚未执行的订单改挂确认 */
+        delete: operations["deleteApiV1OrderOwnershipApproval"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orders/{order_id}/review-gift": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 明确人工确认后补发订单评价赠品
+         * @description 与自动评价共用 buyer_reviewed 幂等键；人工来源不伪造平台评价，仅绕过评价时间窗，保留整单停用、多件只发一份和未知发送结果保护。
+         */
+        post: operations["postApiV1OrderReviewGift"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orders/{order_id}/delivered-cards": {
         parameters: {
             query?: never;
@@ -2602,6 +2646,8 @@ export interface components {
         AccountTaskSettingsResponse: {
             account_id: string;
             auto_rate_enabled: boolean;
+            /** @description 默认关闭；仅对确认收货72小时内的本地订单求小红花，单轮最多5单，风险或不确定结果不自动重发 */
+            auto_flower_enabled: boolean;
             rate_content: string;
             auto_polish_enabled: boolean;
             polish_time: string;
@@ -2612,6 +2658,8 @@ export interface components {
         AccountTaskSettingsUpdateRequest: {
             account_id?: string;
             auto_rate_enabled: boolean;
+            /** @description 求小红花独立开关；缺省时关闭 */
+            auto_flower_enabled?: boolean;
             rate_content: string;
             auto_polish_enabled: boolean;
             polish_time: string;
@@ -2978,6 +3026,11 @@ export interface components {
             description?: string;
             enabled?: boolean;
             delay_seconds?: number;
+            /**
+             * Format: int64
+             * @description 单份卡密成本（分）；创建缺省为0，更新缺省保留旧值，显式0可清空
+             */
+            unit_cost_cents?: number;
             is_multi_spec?: boolean;
             spec_name?: string;
             spec_value?: string;
@@ -3062,6 +3115,11 @@ export interface components {
             user_id?: number;
             /** @description 该卡密组已确认售出的记录数。 */
             sold_count?: number;
+            /**
+             * Format: int64
+             * @description 卡密单份成本（分）；编辑不改变历史售出台账快照
+             */
+            unit_cost_cents: number;
         };
         APICardConfigMutation: {
             /** Format: uri */
@@ -3288,6 +3346,8 @@ export interface components {
             last_login_at: number;
             profile_error: string;
             auto_rate_enabled: boolean;
+            /** @description 默认关闭的求小红花独立开关 */
+            auto_flower_enabled: boolean;
             rate_content: string;
             auto_polish_enabled: boolean;
             polish_time: string;
@@ -3681,9 +3741,12 @@ export interface components {
             order_ids: string[];
             /** @enum {string} */
             ship_mode: "status_only" | "full_delivery";
+            /** @description 明确确认已有发卡证据后仍执行完整人工发货；缺省不重复发卡。 */
+            confirm_prior_delivery?: boolean;
         };
         OrderBatchResult: {
             order_id?: string;
+            /** @description 单项业务结果；needs_confirmation 表示已有发卡证据，必须明确确认后才可继续。 */
             status?: string;
             success?: boolean;
             message: string;
@@ -3789,6 +3852,18 @@ export interface components {
             received_orders: number;
             refunded_amount: number;
             refunded_orders: number;
+            /**
+             * Format: int64
+             * @description 所选销售范围内已售卡密成本快照之和（分）
+             */
+            total_cost_cents: number;
+            /**
+             * Format: int64
+             * @description 同一销售范围的销售金额减已售卡密成本（分）
+             */
+            gross_profit_cents: number;
+            /** @description 有售出成本快照的订单数 */
+            costed_orders: number;
             daily: {
                 date: string;
                 sales_amount: number;
@@ -4042,6 +4117,26 @@ export interface components {
             details?: Record<string, never>;
         } & {
             [key: string]: unknown;
+        };
+        OrderOwnershipApprovalRequest: {
+            /** @description 当前用户明确确认的真实卖家账号 */
+            target_cookie_id: string;
+        };
+        OrderOwnershipApprovalResponse: {
+            order_id: string;
+            target_cookie_id: string;
+            /**
+             * Format: int64
+             * @description 人工确认时间（Unix秒）
+             */
+            approved_at: number;
+        };
+        OrderOwnershipApprovalEnvelope: {
+            approval: components["schemas"]["OrderOwnershipApprovalResponse"] | null;
+        };
+        OrderReviewGiftResponse: {
+            started: number;
+            queued: boolean;
         };
     };
     responses: never;
@@ -13044,6 +13139,260 @@ export interface operations {
                 };
             };
             /** @description 统一错误响应 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getApiV1OrderOwnershipApproval: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 当前用户的确认，未确认时 approval 为 null */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderOwnershipApprovalEnvelope"];
+                };
+            };
+            /** @description 请求错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 未登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 订单不存在或无权操作 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 查询失败 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    putApiV1OrderOwnershipApproval: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrderOwnershipApprovalRequest"];
+            };
+        };
+        responses: {
+            /** @description 已记录确认 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderOwnershipApprovalResponse"];
+                };
+            };
+            /** @description 请求错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 未登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 订单或目标账号不存在或无权操作 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 归属已变化或存在未解决发货结果 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 保存失败 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    deleteApiV1OrderOwnershipApproval: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 幂等撤销 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperationResponse"];
+                };
+            };
+            /** @description 请求错误 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 未登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 订单不存在或无权操作 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 撤销失败 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    postApiV1OrderReviewGift: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 本次实际取得执行权的摘要 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderReviewGiftResponse"];
+                };
+            };
+            /** @description 没有匹配赠品规则 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 未登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 订单不存在或无权操作 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 已处理、待恢复、资格不符或结果未知 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 执行或保存失败 */
             500: {
                 headers: {
                     [name: string]: unknown;

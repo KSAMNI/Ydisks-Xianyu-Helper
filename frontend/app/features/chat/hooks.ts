@@ -100,8 +100,8 @@ export type UseChatResult = ChatFeatureState & {
 export const useChat = (): UseChatResult => {
   // accounts 保存启用账号及其运行状态。
   const [accounts, setAccounts] = useState<AccountDetail[]>([]);
-  // activeAccountID 保存当前选中的账号。
-  const [activeAccountID, setActiveAccountID] = useState('');
+  // activeAccountID 是当前账号；setActiveAccountIDState 仅由账号选择边界更新，避免跨账号沿用会话。
+  const [activeAccountID, setActiveAccountIDState] = useState('');
   // sessionsByAccount 按账号隔离会话列表。
   const [sessionsByAccount, setSessionsByAccount] = useState<SessionsByAccount>({});
   // activeChatID 保存当前选中的会话。
@@ -164,6 +164,13 @@ export const useChat = (): UseChatResult => {
   const activeChatRef = useRef('');
   // sessionsByAccountRef 保存最近一次已提交的本地会话快照，实时消息只用它判断是否允许平台补齐。
   const sessionsByAccountRef = useRef<SessionsByAccount>({});
+  /** setActiveAccountID 处理账号切换；action 是新账号或函数更新，先清空会话身份以隔离晚到消息和同标识脏副本。 */
+  const setActiveAccountID = useCallback<React.Dispatch<React.SetStateAction<string>>>(/* action 是操作者选择的账号更新。 */ action => {
+    activeChatRef.current = '';
+    setActiveChatID('');
+    setActiveAccountIDState(action);
+  }, []);
+
   // scrollRef 指向消息滚动容器。
   const scrollRef = useRef<HTMLDivElement | null>(null);
   // scrollContextRef 保存滚动上下文。

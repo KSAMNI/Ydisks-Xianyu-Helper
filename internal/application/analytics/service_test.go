@@ -142,6 +142,10 @@ func (f *analyticsRepositoryFake) QuerySalesStatus(context.Context, Filter) ([]S
 
 // QuerySalesDaily 返回预置的销售按日聚合原始订单记录。
 func (f *analyticsRepositoryFake) QuerySalesDaily(context.Context, Filter) ([]SalesDailyRecord, error) {
+	// 销售改用逐单查询后，两种旧失败注入仍必须映射为同一销售查询阶段。
+	if f.statusErr != nil {
+		return nil, f.statusErr
+	}
 	if f.dailyErr != nil {
 		return nil, f.dailyErr
 	}
@@ -216,6 +220,9 @@ func TestSalesStatsSeparatesSalesReceivedAndRefunded(t *testing.T) {
 			{OrderID: "two", Amount: "8.00", Status: "completed", CreatedAt: "2026-06-27 17:00:00"},
 			{OrderID: "three", Amount: "5.25", Status: "cancelled", CreatedAt: "2026-06-27 18:00:00"},
 			{OrderID: "four", Amount: "bad", Status: "shipped", CreatedAt: "invalid-time"},
+			// 逐单夹具补齐原状态汇总中的有效订单，非法时间只排除每日而不排除合法总计。
+			{OrderID: "five", Amount: "2", Status: "shipped", CreatedAt: "invalid-time"},
+			{OrderID: "six", Amount: "8", Status: "4", CreatedAt: "invalid-time"},
 		},
 	}
 	// service 是待验证的订单分析应用服务。

@@ -298,9 +298,18 @@ func (m *Manager) RuntimeStatuses() map[string]engine.RuntimeStatus {
 	return statuses
 }
 
-// Restart 在同一个调用方 Context 内停止旧实例、读取最新 Cookie 并启动新实例。
-// 取消发生在停止前时不改变现有实例；停止后的取消会返回 ErrRestartIncomplete，调用方不得将其视为重启成功。
+// Restart 在 ctx 生命周期内重建 cookieID 的实例；自动路径保留风控阻断，返回重启错误。
 func (m *Manager) Restart(ctx context.Context, cookieID string) error {
+	return m.restart(ctx, cookieID, false)
+}
+
+// RestartForUser 在 ctx 生命周期内重建 cookieID；用户明确操作可解除风控，返回重启错误。
+func (m *Manager) RestartForUser(ctx context.Context, cookieID string) error {
+	return m.restart(ctx, cookieID, true)
+}
+
+// restart 先收束 cookieID 旧实例；ctx 控制完整操作，clearRisk 仅用于用户路径，失败返回半完成错误。
+func (m *Manager) restart(ctx context.Context, cookieID string, clearRisk bool) error {
 	if ctx == nil {
 		return fmt.Errorf("%w: 重启账号需要生命周期 Context", ErrRestartIncomplete)
 	}
@@ -315,6 +324,12 @@ func (m *Manager) Restart(ctx context.Context, cookieID string) error {
 	// contextErr 是旧实例已停止后、读取敏感 Cookie 前检测到的取消或超时原因。
 	if contextErr := ctx.Err(); contextErr != nil {
 		return fmt.Errorf("%w: %w", ErrRestartIncomplete, contextErr)
+	}
+	if clearRisk && m.store.TokenRisks != nil {
+		// clearErr 是旧实例停止后解除阻断失败的原因，失败时不能启动新实例。
+		if clearErr := m.store.TokenRisks.Clear(ctx, cookieID); clearErr != nil {
+			return fmt.Errorf("%w: 清除消息 Token 风控阻断失败: %w", ErrRestartIncomplete, clearErr)
+		}
 	}
 	// cookieValue 是重启运行实例所需的单值 Cookie 明文，不包含登录密码或账号资料。
 	cookieValue, err := m.store.Cookies.GetValue(ctx, cookieID)

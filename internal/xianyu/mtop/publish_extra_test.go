@@ -127,6 +127,11 @@ func TestPublishItemBuildsOfficialMultiSKUPayload(t *testing.T) {
 	if err != nil || result == nil || result.ItemID != "multi-item" || result.PriceText != "9.90" {
 		t.Fatalf("多规格发布失败 result=%+v err=%v", result, err)
 	}
+	// textDTO、textOK 验证标题与描述独立提交，不被平台吞入描述。
+	textDTO, textOK := publishedData["itemTextDTO"].(map[string]any)
+	if !textOK || textDTO["titleDescSeparate"] != true || textDTO["title"] != request.Title {
+		t.Fatal("发布请求未独立保留标题")
+	}
 	// properties、ok 保存官方 itemProperties 结构。
 	properties, ok := publishedData["itemProperties"].([]any)
 	if !ok || len(properties) != 2 {

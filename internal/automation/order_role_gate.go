@@ -22,6 +22,9 @@ const roleVerificationRetryInterval = time.Minute
 // reasonOrderCreatedNotLocalItem 表示无角色拍下事件的商品不在本账号本地商品库；该原因不可重试，调用方静默跳过。
 const reasonOrderCreatedNotLocalItem = "order_created_not_local_item"
 
+// reasonAfterSaleNotLocalItem 表示售后卡片没有当前账号的订单或历史商品证据，不允许创建卖家订单。
+const reasonAfterSaleNotLocalItem = "after_sale_not_local_item"
+
 // errSellerRoleEvidencePending 表示待核验任务暂时没有足够的本地卖家事实；调度器会按既有延期队列退避并最终通知人工。
 var errSellerRoleEvidencePending = errors.New("未知角色事件暂缺本地卖家事实")
 
@@ -32,9 +35,9 @@ func isWebSocketShippingTask(task Task) bool {
 	return source == "ws" && (triggerType == TriggerOrderPaid || triggerType == TriggerBargainPending)
 }
 
-// isWebSocketSellerOrderTask 判断需要确认当前账号卖家身份的 WebSocket 交易事件；评价历史兼容不在此门禁内。
+// isWebSocketSellerOrderTask 判断需要本地卖家归属核验的 WebSocket 交易及售后事件。
 func isWebSocketSellerOrderTask(task Task) bool {
-	if isWebSocketShippingTask(task) {
+	if isWebSocketShippingTask(task) || isWebSocketAfterSaleTask(task) {
 		return true
 	}
 	return strings.TrimSpace(task.Source) == "ws" && strings.TrimSpace(task.TriggerType) == TriggerOrderCreated
@@ -54,6 +57,15 @@ func (c *Center) authorizeWebSocketSellerTask(ctx context.Context, task Task) (T
 		if task.OrderRole == OrderRoleSeller || !isWebSocketSellerOrderTask(task) {
 			return task, false, "missing_order_id", nil
 		}
+	}
+	if isWebSocketAfterSaleTask(task) {
+		if task.OrderRole == OrderRoleSeller {
+			return task, true, "", nil
+		}
+		if task.OrderRole == OrderRoleBuyer {
+			return task, false, "explicit_buyer_role", nil
+		}
+		return c.authorizeWebSocketAfterSaleTask(ctx, task)
 	}
 	if !isWebSocketSellerOrderTask(task) {
 		return task, true, "", nil
@@ -101,6 +113,64 @@ func (c *Center) authorizeWebSocketSellerTask(ctx context.Context, task Task) (T
 		return task, false, "", fmt.Errorf("核对未知角色订单事实: %w", orderErr)
 	}
 	return c.authorizeWebSocketSellerTaskWithOrder(ctx, task, order)
+}
+
+// isWebSocketAfterSaleTask 判断 task 是否为 WebSocket 确认收货或真实买家评价事件，不把人工来源当作平台事实。
+func isWebSocketAfterSaleTask(task Task) bool {
+	return strings.TrimSpace(task.Source) == "ws" && (task.TriggerType == TriggerOrderCompleted || task.TriggerType == TriggerBuyerReviewed)
+}
+
+// authorizeWebSocketAfterSaleTask 为 c 在写事实前核验 task 的本地卖家证据；ctx 控制数据库读取，无平台请求。
+// 同账号订单必须逐项匹配已提供的身份；订单缺失时只允许当前账号历史商品证明，软删除商品仍有效。
+func (c *Center) authorizeWebSocketAfterSaleTask(ctx context.Context, task Task) (Task, bool, string, error) {
+	if c == nil || c.store == nil || c.store.Orders == nil || c.store.Items == nil {
+		return task, false, "order_store_unavailable", nil
+	}
+	if strings.TrimSpace(task.OrderID) == "" && strings.TrimSpace(task.UpdateKey) != "" {
+		// parsedChatID、parsedOrderID 是同一平台业务键的精确身份，不按会话猜测订单。
+		parsedChatID, parsedOrderID := parseUpdateKey(task.UpdateKey)
+		task.OrderID = parsedOrderID
+		if task.ChatID == "" {
+			task.ChatID = parsedChatID
+		}
+	}
+	if strings.TrimSpace(task.OrderID) == "" {
+		return task, false, "missing_order_id", nil
+	}
+	// order、readErr 是该平台订单本地快照与读取错误，其他账号订单绝不认领。
+	order, readErr := c.store.Orders.Get(ctx, task.OrderID)
+	if readErr != nil && !errors.Is(readErr, db.ErrNotFound) {
+		return task, false, "", fmt.Errorf("核对售后订单归属: %w", readErr)
+	}
+	if readErr == nil && order != nil {
+		if !sameOrderIdentity(order.CookieID, task.AccountID) {
+			return task, false, "order_account_mismatch", nil
+		}
+		if task.ItemID != "" && !sameOrderIdentity(task.ItemID, order.ItemID) {
+			return task, false, "item_mismatch", nil
+		}
+		if task.BuyerID != "" && !sameOrderIdentity(task.BuyerID, order.BuyerID) {
+			return task, false, "buyer_mismatch", nil
+		}
+		if task.ChatID != "" && order.ChatID != "" && !sameOrderIdentity(task.ChatID, order.ChatID) {
+			return task, false, "chat_mismatch", nil
+		}
+		task.OrderRole = OrderRoleSeller
+		return task, true, "", nil
+	}
+	if strings.TrimSpace(task.ItemID) == "" {
+		return task, false, reasonAfterSaleNotLocalItem, nil
+	}
+	// owned、itemErr 是当前账号历史商品存在性与读取结果，不读取平台商品详情。
+	owned, itemErr := c.store.Items.ExistsByCookieItem(ctx, task.AccountID, task.ItemID)
+	if itemErr != nil {
+		return task, false, "", fmt.Errorf("核对售后历史商品归属: %w", itemErr)
+	}
+	if !owned {
+		return task, false, reasonAfterSaleNotLocalItem, nil
+	}
+	task.OrderRole = OrderRoleSeller
+	return task, true, "", nil
 }
 
 // authorizeWebSocketSellerTaskWithOrder 使用已读取的订单和当前账号商品表完成未知角色核验。

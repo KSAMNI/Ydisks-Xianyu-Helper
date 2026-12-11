@@ -16,6 +16,8 @@ type ManualShipRequest struct {
 	OrderIDs []string
 	// ShipMode 是发货模式，支持 status_only 和 full_delivery。
 	ShipMode string
+	// ConfirmPriorDelivery 表示操作者已二次确认可能重复交付，不能解除未知结果或整单停用保护。
+	ConfirmPriorDelivery bool
 }
 
 // ManualShipItemResult 描述单个订单的手动发货结果。
@@ -69,6 +71,15 @@ type ManualShipRepository interface {
 	// UpsertOrder 写入远端确认后的本地订单状态。
 	UpsertOrder(ctx context.Context, orderID string, options UpsertOptions) error
 }
+
+// priorOrderDeliveryReader 是历史发货仓储的可选售出台账扩展，生产适配器必须装配该能力。
+type priorOrderDeliveryReader interface {
+	// CountOrderSaleRecords 统计 userID 的 orderID 合法归属修复链上已发台账，ctx 控制本地读取。
+	CountOrderSaleRecords(ctx context.Context, userID int64, orderID string) (int, error)
+}
+
+// ManualShipNeedsConfirmation 表示完整发货需要操作者二次确认，未执行任何外部动作。
+const ManualShipNeedsConfirmation = "needs_confirmation"
 
 // ReconciliationRecorder 定义外部订单动作成功后创建补偿记录的最小应用 Port。
 // 该接口由订单应用层声明，由基础设施适配器实现，避免应用层暴露数据库模型。
@@ -146,12 +157,36 @@ func (s *ManualShipService) ManualShip(ctx context.Context, request ManualShipRe
 			continue
 		}
 		if request.ShipMode == "full_delivery" {
+			if !request.ConfirmPriorDelivery {
+				// prior、priorErr 是合法历史交付证据和读取失败，失败关闭而非冒险重复发卡。
+				prior, priorErr := s.hasPriorDelivery(ctx, request.UserID, order)
+				if prior || priorErr != nil {
+					result.FailedCount++
+					result.Results = append(result.Results, ManualShipItemResult{OrderID: orderID, Status: ManualShipNeedsConfirmation, Message: "该订单已有系统发货或卡密台账，完整发货可能重复交付，请核对后再次明确确认"})
+					continue
+				}
+			}
 			s.manualFullDelivery(ctx, order, orderID, &result)
 			continue
 		}
 		s.manualStatusShip(ctx, request.UserID, order, orderID, &result)
 	}
 	return result, nil
+}
+
+// hasPriorDelivery 为 s 核对 userID 的 order 既有交付；ctx 控制台账读取，不新增平台请求。
+func (s *ManualShipService) hasPriorDelivery(ctx context.Context, userID int64, order *Order) (bool, error) {
+	if order.SystemShipped {
+		return true, nil
+	}
+	// reader、supported 是合法修复售出台账能力，旧测试替身保持无台账兼容。
+	reader, supported := s.repository.(priorOrderDeliveryReader)
+	if !supported {
+		return false, nil
+	}
+	// count、readErr 是历史已售数量和读取失败，错误不能按无发送证据处理。
+	count, readErr := reader.CountOrderSaleRecords(ctx, userID, order.OrderID)
+	return count > 0, readErr
 }
 
 // appendFailure 追加一条手动发货失败记录并更新失败计数。

@@ -88,6 +88,7 @@ func (p AccountRuntimePort) RuntimeStatuses(ctx context.Context) (map[string]acc
 }
 
 // Restart 重启账号运行实例；取消和数据库读取错误沿 Manager 原语向上返回。
+// 用户登录用例的 ctx 控制 accountID 重建；明确操作可解除消息 Token 阻断。
 func (p AccountRuntimePort) Restart(ctx context.Context, accountID string) error {
 	// contextErr 保存重启前检查到的取消错误。
 	if contextErr := contextError(ctx); contextErr != nil {
@@ -96,7 +97,7 @@ func (p AccountRuntimePort) Restart(ctx context.Context, accountID string) error
 	if p.manager == nil {
 		return nil
 	}
-	return p.manager.Restart(ctx, accountID)
+	return p.manager.RestartForUser(ctx, accountID)
 }
 
 // RecoverExpiredCredential 将平台会话失效恢复请求转发给账号 Manager。

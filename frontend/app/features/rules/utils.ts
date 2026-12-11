@@ -102,9 +102,9 @@ export const reviewLookbackHours = (raw?: string) => {
   // current 是求评价配置的已有字段。
   const current = parseJSONObject(raw);
   // afterShipped 是发货后首次求评的等待小时数。
-  const afterShipped = Number(current.after_shipped_hours) > 0 ? Number(current.after_shipped_hours) : 72;
+  const afterShipped = reviewHours(current.after_shipped_hours ?? current.first_delay_hours, 72);
   // repeat 是再次求评的间隔小时数。
-  const repeat = Number(current.repeat_interval_hours) > 0 ? Number(current.repeat_interval_hours) : 24;
+  const repeat = reviewHours(current.repeat_interval_hours, 24);
   // attempts 是最多求评次数。
   const attempts = Number(current.max_attempts) > 0 ? Number(current.max_attempts) : 1;
   // explicit 是用户显式配置的回溯窗口小时数，非正值视为未配置。
@@ -113,19 +113,33 @@ export const reviewLookbackHours = (raw?: string) => {
   return Math.max(explicit, afterShipped);
 };
 
-// buildReviewConfig 规范化求评价规则的时间参数，并应用编辑器的局部修改。
-export const buildReviewConfig = (raw?: string, patch: Record<string, number> = {}) => {
+// buildReviewConfig 保留零小时和编辑过程空值；patch 仅允许当前编辑器的数值或空字符串，不丢失旧配置。
+export const buildReviewConfig = (raw?: string, patch: Record<string, number | ''> = {}) => {
   // current 是求评价配置的已有字段。
   const current = parseJSONObject(raw);
   // lookback 仅在用户显式配置过时写回，未配置时保持后端按其他字段推导的默认窗口。
   const lookback = Number(current.max_lookback_hours) > 0 ? { max_lookback_hours: Number(current.max_lookback_hours) } : {};
   return JSON.stringify({
-    after_shipped_hours: Number(current.after_shipped_hours || 72),
-    repeat_interval_hours: Number(current.repeat_interval_hours || 24),
+    after_shipped_hours: current.after_shipped_hours === '' ? '' : reviewHours(current.after_shipped_hours ?? current.first_delay_hours, 72),
+    repeat_interval_hours: current.repeat_interval_hours === '' ? '' : reviewHours(current.repeat_interval_hours, 24),
     max_attempts: Number(current.max_attempts || 1),
     ...lookback,
     ...patch,
   });
+};
+
+/** reviewHours 将 value 的历史数字或数字字符串解析为非负整数；空值与非法值使用 fallback，不把缺省当零。 */
+export const reviewHours = (value: unknown, fallback: number): number => {
+  // hours 是原始数字或非空数字字符串的数值；其他类型不允许转换为 0。
+  const hours = typeof value === 'number' || (typeof value === 'string' && value.trim() !== '') ? Number(value) : NaN;
+  return Number.isSafeInteger(hours) && hours >= 0 ? hours : fallback;
+};
+
+/** updateReviewHoursDraft 接收输入框 value，保留空编辑过程；负数、分数或超范围值不覆盖 raw 草稿。 */
+export const updateReviewHoursDraft = (raw: string | undefined, key: 'after_shipped_hours' | 'repeat_interval_hours', value: string): string => {
+  if (value === '') return buildReviewConfig(raw, { [key]: '' });
+  if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value))) return raw || buildReviewConfig();
+  return buildReviewConfig(raw, { [key]: Number(value) });
 };
 
 // reviewGiftWindowHours 从规则配置读取评价赠品的付款到评价时间窗小时数；缺省或非法时返回 0（不限制）。

@@ -4,10 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"xianyu-go/internal/money"
 )
 
 // ValidOrderStatuses 是参与订单分析的有效状态候选集合。
@@ -135,6 +138,11 @@ func (svc *Service) OrderAnalytics(ctx context.Context, query Query) (OrderAnaly
 	for _, record := range dailyRecords {
 		// created 是解析后的订单创建时间。
 		created := parseDBTime(record.CreatedAt)
+		// cents、amountErr 是当前订单的整数分和校验错误，异常金额整单排除。
+		cents, amountErr := money.ParseOrderAmountCents(record.Amount)
+		if amountErr != nil {
+			continue
+		}
 		if created.IsZero() {
 			continue
 		}
@@ -146,7 +154,7 @@ func (svc *Service) OrderAnalytics(ctx context.Context, query Query) (OrderAnaly
 		// value 是当前日期的累计统计值。
 		value := dailyMap[date]
 		value.count++
-		value.amount += parseAmount(record.Amount)
+		value.amount += cents
 		dailyMap[date] = value
 	}
 	// daily 是排序后的按日统计结果。
@@ -162,7 +170,7 @@ func (svc *Service) OrderAnalytics(ctx context.Context, query Query) (OrderAnaly
 	for _, date := range dates {
 		// value 是当前日期的累计统计值。
 		value := dailyMap[date]
-		daily = append(daily, DailyStats{Date: date, OrderCount: value.count, Amount: round2(value.amount)})
+		daily = append(daily, DailyStats{Date: date, OrderCount: value.count, Amount: float64(value.amount) / 100})
 	}
 
 	// statusRecords 是数据库按原始状态返回的聚合结果。
@@ -179,7 +187,7 @@ func (svc *Service) OrderAnalytics(ctx context.Context, query Query) (OrderAnaly
 		// value 是当前状态的累计统计值。
 		value := statusMap[status]
 		value.count += record.Count
-		value.amount += record.Amount
+		value.amount += int64(math.Round(record.Amount * 100))
 		statusMap[status] = value
 	}
 	// statusStats 是按订单数量降序排列的状态统计结果。
@@ -195,7 +203,7 @@ func (svc *Service) OrderAnalytics(ctx context.Context, query Query) (OrderAnaly
 	for _, status := range statusNames {
 		// value 是当前状态的累计统计值。
 		value := statusMap[status]
-		statusStats = append(statusStats, StatusStats{Status: status, Count: value.count, Amount: round2(value.amount)})
+		statusStats = append(statusStats, StatusStats{Status: status, Count: value.count, Amount: float64(value.amount) / 100})
 	}
 
 	// cityRecords 是数据库按收货城市返回的聚合结果。
@@ -258,47 +266,52 @@ func (svc *Service) ValidOrders(ctx context.Context, query Query, page, pageSize
 	return ValidOrders{Orders: orders, Total: total, Page: page, PageSize: pageSize, Truncated: offset+len(orders) < total}, nil
 }
 
-// SalesStats 查询指定时间范围内的销售额、已收货款与退货货款，三项分列展示、互不抵扣，订单按创建时间归属。
-// 口径：销售额=已发货+已完成；已收货款=已完成；退货货款=已取消（用户确认已取消即已退款）。
+// SalesStats 按 query 的创建时间和用户范围统计三列互不抵扣的款项；金额、成本和毛利以整数分累计，输出元字段保持兼容。
+// ctx 的取消由调用者负责；异常金额整单排除，同一订单只计一次，成本只取已售台账快照，不参与发货规则。
 func (svc *Service) SalesStats(ctx context.Context, query Query) (SalesStats, error) {
-	// filter 是按用户本地日期转换后的持久化查询条件，状态集合限定为销售相关状态。
-	filter := query.salesFilter()
-	// statusRecords 是数据库按原始状态返回的聚合结果。
-	statusRecords, err := svc.repository.QuerySalesStatus(ctx, filter)
+	// records、err 保存用户范围的原始订单与已售成本快照及读取错误。
+	records, err := svc.repository.QuerySalesDaily(ctx, query.salesFilter())
 	if err != nil {
 		return SalesStats{}, &StageError{Stage: StageSales, Err: err}
 	}
-	// result 是累计中的销售统计结果。
+	// result 保存计数和兼容元输出；sales、received、refunded 保存三列互不抵扣的整数分总额。
 	result := SalesStats{}
-	// record 是当前原始状态聚合记录。
-	for _, record := range statusRecords {
-		// status 是兼容数字码转换后的归一化状态名称。
+	// sales、received、refunded 分别是销售、收款、退款总额，单位整数分，互不抵扣。
+	var sales, received, refunded int64
+	// days 保存按本地创建日期的整数累计，seen 防止同单重复快照计入。
+	days := make(map[string]*salesCentsDay)
+	// seen 保存已经计入统计的订单标识，阻止重复记录重复计数。
+	seen := make(map[string]bool)
+	// record 是当前订单原始记录，成本仅在销售额状态参与。
+	for _, record := range records {
+		// cents、amountErr 保存格式校验后的分金额及异常原因。
+		cents, amountErr := money.ParseOrderAmountCents(record.Amount)
+		if amountErr != nil || seen[record.OrderID] {
+			continue
+		}
+		// status 是与 fork 原口径相同的状态归一化结果。
 		status := normalizeStatus(record.Status)
-		// amount 是该原始状态对应的金额合计（元）。
-		amount := record.Amount
+		if status != "shipped" && status != "completed" && status != "cancelled" {
+			continue
+		}
+		seen[record.OrderID] = true
 		switch status {
 		case "shipped", "completed":
-			result.SalesAmount += amount
-			result.SalesOrders += record.Count
+			sales += cents
+			result.SalesOrders++
+			if record.CostCents > 0 {
+				result.TotalCostCents += record.CostCents
+				result.CostedOrders++
+			}
 			if status == "completed" {
-				result.ReceivedAmount += amount
-				result.ReceivedOrders += record.Count
+				received += cents
+				result.ReceivedOrders++
 			}
 		case "cancelled":
-			result.RefundedAmount += amount
-			result.RefundedOrders += record.Count
+			refunded += cents
+			result.RefundedOrders++
 		}
-	}
-	// dailyRecords 是按订单返回的销售按日聚合原始记录。
-	dailyRecords, err := svc.repository.QuerySalesDaily(ctx, filter)
-	if err != nil {
-		return SalesStats{}, &StageError{Stage: StageSales, Err: err}
-	}
-	// dailyMap 按用户本地日期累计三项指标与订单数。
-	dailyMap := make(map[string]*SalesDailyStats)
-	// record 是当前销售订单原始记录。
-	for _, record := range dailyRecords {
-		// created 是解析后的订单创建时间。
+		// created 保存解析后的订单创建时间，无法解析时仍保留总计但不猜测日期。
 		created := parseDBTime(record.CreatedAt)
 		if created.IsZero() {
 			continue
@@ -306,55 +319,49 @@ func (svc *Service) SalesStats(ctx context.Context, query Query) (SalesStats, er
 		if query.Location != nil {
 			created = created.In(query.Location)
 		}
-		// date 是订单在用户时区中的日期。
+		// date 是本地创建日期；day 保存当前日的整数分统计。
 		date := created.Format("2006-01-02")
-		// day 是当前日期的累计统计值。
-		day, ok := dailyMap[date]
-		if !ok {
-			day = &SalesDailyStats{Date: date}
-			dailyMap[date] = day
+		// day 是当前创建日期拥有的整数分累计对象，缺失时首次创建。
+		day := days[date]
+		if day == nil {
+			day = &salesCentsDay{}
+			days[date] = day
 		}
-		// amount 是当前订单的数值金额（元）。
-		amount := parseAmount(record.Amount)
-		// status 是兼容数字码转换后的归一化状态名称。
-		status := normalizeStatus(record.Status)
-		day.OrderCount++
+		day.count++
 		switch status {
 		case "shipped", "completed":
-			day.SalesAmount += amount
+			day.sales += cents
 			if status == "completed" {
-				day.ReceivedAmount += amount
+				day.received += cents
 			}
 		case "cancelled":
-			day.RefundedAmount += amount
+			day.refunded += cents
 		}
 	}
-	// dates 是待输出的日期列表。
-	dates := make([]string, 0, len(dailyMap))
-	// date 是当前待输出的日期键。
-	for date := range dailyMap {
+	// dates 保存待排序的日期，确保每日输出稳定。
+	dates := make([]string, 0, len(days))
+	// date 是当前每日统计的键。
+	for date := range days {
 		dates = append(dates, date)
 	}
 	sort.Strings(dates)
-	// daily 是排序后的按日销售统计结果。
-	daily := make([]SalesDailyStats, 0, len(dates))
-	// date 是当前输出的日期键。
+	result.Daily = make([]SalesDailyStats, 0, len(dates))
+	// date、day 分别为输出日期及该日整数累计。
 	for _, date := range dates {
-		// day 是当前日期的累计统计值。
-		day := dailyMap[date]
-		daily = append(daily, SalesDailyStats{
-			Date:           date,
-			SalesAmount:    round2(day.SalesAmount),
-			ReceivedAmount: round2(day.ReceivedAmount),
-			RefundedAmount: round2(day.RefundedAmount),
-			OrderCount:     day.OrderCount,
-		})
+		// day 保存当前输出日期的整数分累计，转换为元仅发生在输出边界。
+		day := days[date]
+		result.Daily = append(result.Daily, SalesDailyStats{Date: date, SalesAmount: float64(day.sales) / 100, ReceivedAmount: float64(day.received) / 100, RefundedAmount: float64(day.refunded) / 100, OrderCount: day.count})
 	}
-	result.SalesAmount = round2(result.SalesAmount)
-	result.ReceivedAmount = round2(result.ReceivedAmount)
-	result.RefundedAmount = round2(result.RefundedAmount)
-	result.Daily = daily
+	result.SalesAmount, result.ReceivedAmount, result.RefundedAmount = float64(sales)/100, float64(received)/100, float64(refunded)/100
+	result.GrossProfitCents = sales - result.TotalCostCents
 	return result, nil
+}
+
+// salesCentsDay 保存单日本地创建日期的三列整数分累计，避免浮点误差。
+type salesCentsDay struct {
+	// sales、received、refunded 是互不抵扣的款项，单位分；count 是有效去重订单数量。
+	sales, received, refunded int64
+	count                     int
 }
 
 // ErrorMessage 将分析失败阶段映射为原有 HTTP 错误消息。
@@ -400,16 +407,16 @@ func (query Query) salesFilter() Filter {
 type dailyValue struct {
 	// count 是当前日期的订单数量。
 	count int
-	// amount 是当前日期的金额累计值。
-	amount float64
+	// amount 是当前日期有效订单的整数分累计值。
+	amount int64
 }
 
 // statusValue 保存单个归一化状态的订单数和金额累计值。
 type statusValue struct {
 	// count 是当前状态的订单数量。
 	count int
-	// amount 是当前状态的金额累计值。
-	amount float64
+	// amount 是当前状态有效订单的整数分累计值。
+	amount int64
 }
 
 // dateBoundary 是内部日期边界转换实现。
@@ -432,13 +439,14 @@ func parseDBTime(raw string) time.Time {
 	return time.Time{}
 }
 
-// parseAmount 将订单金额文本转换为数值。
+// parseAmount 将 raw 的有效订单金额转换为兼容元值，异常金额返回零，仅用于旧展示边界。
 func parseAmount(raw string) float64 {
-	// cleaned 是移除货币符号和千分位后的金额文本。
-	cleaned := strings.TrimSpace(strings.NewReplacer("¥", "", ",", "").Replace(raw))
-	// value 是解析后的金额；非法金额按零处理以保持历史统计口径。
-	value, _ := strconv.ParseFloat(cleaned, 64)
-	return value
+	// cents、err 保存整数分结果与格式或上限错误。
+	cents, err := money.ParseOrderAmountCents(raw)
+	if err != nil {
+		return 0
+	}
+	return float64(cents) / 100
 }
 
 // round2 将金额按两位小数进行四舍五入。

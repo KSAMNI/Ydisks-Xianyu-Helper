@@ -74,6 +74,11 @@ func (r storeRepository) UpsertSession(ctx context.Context, session db.ChatSessi
 	return r.store.Chats.UpsertSession(ctx, session)
 }
 
+// ListSiblingSessionsByChatID 为 accountID 的 chatID 委托同用户本地会话证据查询；ctx 控制取消。
+func (r storeRepository) ListSiblingSessionsByChatID(ctx context.Context, accountID, chatID string) ([]db.ChatSession, error) {
+	return r.store.Chats.ListSiblingSessionsByChatID(ctx, accountID, chatID)
+}
+
 // ItemExists 使用本地商品表判断账号是否拥有指定商品，不读取或解密账号凭证。
 func (r storeRepository) ItemExists(ctx context.Context, accountID, itemID string) (bool, error) {
 	// row、err 是本地有效商品记录及查询结果。

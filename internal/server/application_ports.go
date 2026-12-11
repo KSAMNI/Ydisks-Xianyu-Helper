@@ -67,6 +67,14 @@ type OrdersPort interface {
 	Update(context.Context, int64, string, orderapp.UpdateRequest) error
 	Import(context.Context, int64, []orderapp.ImportOrder) (orderapp.ImportResult, error)
 	ManualShip(context.Context, orderapp.ManualShipRequest) (orderapp.ManualShipResult, error)
+	// ApproveOwnership 记录 userID 对 orderID 改挂到 targetCookieID 的明确确认，ctx 控制写入。
+	ApproveOwnership(ctx context.Context, userID int64, orderID, targetCookieID string) (orderapp.OwnershipApproval, error)
+	// RevokeOwnership 撤销 userID 的订单改挂确认，ctx 控制写入。
+	RevokeOwnership(ctx context.Context, userID int64, orderID string) error
+	// GetOwnershipApproval 查询 userID 的订单确认；ctx 控制读取，返回记录、存在标记和错误。
+	GetOwnershipApproval(ctx context.Context, userID int64, orderID string) (orderapp.OwnershipApproval, bool, error)
+	// SendReviewGift 由 userID 明确确认补发 orderID 赠品，ctx 控制请求与动作生命周期。
+	SendReviewGift(ctx context.Context, userID int64, orderID string) (orderapp.ReviewGiftOutcome, error)
 }
 
 // OrderRefreshJobsPort 定义订单刷新任务 HTTP 接口所需的最小能力。

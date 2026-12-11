@@ -16,8 +16,10 @@ import (
 
 // TaskAutoRate 用于本次流程后续判断的任务AutoRate
 const (
-	TaskAutoRate       = "auto_rate"
-	TaskAutoPolish     = "auto_polish"
+	TaskAutoRate   = "auto_rate"
+	TaskAutoPolish = "auto_polish"
+	// TaskAutoFlower 是确认收货后求小红花任务，自动扫描默认关闭。
+	TaskAutoFlower     = "auto_flower"
 	polishItemPageSize = 20
 	polishItemMaxPages = 20
 )
@@ -84,6 +86,8 @@ type accountTaskCoordinator struct {
 	}
 	// sessionExpired 保存 Session 失效时的凭证指纹，阻止同一凭证继续调用平台 API；仅 Token 失效不进入该阻断表。
 	sessionExpired sync.Map
+	// flowerBlocked 保存求花风控批次的凭证指纹；同一凭证不因定时冷却重放，凭证改变后才可处理新候选。
+	flowerBlocked sync.Map
 }
 
 // accountAutomationAllowed 判断账号是否未暂停且仍处于启用状态。
@@ -173,6 +177,9 @@ func (c *accountTaskCoordinator) scanAccountTasks(ctx context.Context) {
 	now := beijingNow()
 	// setting 表示当前遍历过程中的设置
 	for _, setting := range settings {
+		if ctx.Err() != nil {
+			return
+		}
 		// allowed、err 用于本次流程后续判断的allowed、err
 		allowed, err := c.accountAutomationAllowed(ctx, setting.CookieID)
 		if err != nil {
@@ -195,6 +202,9 @@ func (c *accountTaskCoordinator) scanAccountTasks(ctx context.Context) {
 			// summary、err 保存本轮自动评价扫描结果及其错误；成功结果必须落一条可检索日志。
 			summary, err := c.runConfiguredAccountTask(ctx, setting, TaskAutoRate, false)
 			if err != nil {
+				if isPlatformBlockErr(err) {
+					continue
+				}
 				if errors.Is(err, errAccountTaskCredentialRenewed) {
 					c.logger.Info("自动评价扫描因凭证续期暂停，下一轮自动重试", "account", setting.CookieID, "err", err)
 				} else {
@@ -215,6 +225,9 @@ func (c *accountTaskCoordinator) scanAccountTasks(ctx context.Context) {
 			if taskErr != nil && mtop.IsSessionExpiredErr(taskErr) {
 				taskErr = c.recoverAccountTaskCredential(ctx, setting.CookieID, taskErr)
 			}
+			if isPlatformBlockErr(taskErr) {
+				continue
+			}
 			if taskErr != nil {
 				if errors.Is(taskErr, errAccountTaskCredentialRenewed) {
 					c.logger.Info("每日擦亮因凭证续期暂停，下一轮自动重试", "account", setting.CookieID, "err", taskErr)
@@ -225,6 +238,15 @@ func (c *accountTaskCoordinator) scanAccountTasks(ctx context.Context) {
 				c.logger.Info("每日擦亮完成", "account", setting.CookieID,
 					"found", polishSummary.Found, "success", polishSummary.Success,
 					"failed", polishSummary.Failed, "skipped", polishSummary.Skipped)
+			}
+		}
+		if setting.AutoFlowerEnabled {
+			// flowerSummary 与 flowerErr 保存本账号最多五单的求花结果和批次阻断错误。
+			flowerSummary, flowerErr := c.runAutoFlower(ctx, setting)
+			if flowerErr != nil {
+				c.logger.Warn("自动求小红花扫描停止", "account", setting.CookieID, "err", flowerErr)
+			} else {
+				c.logger.Debug("自动求小红花扫描完成", "account", setting.CookieID, "success", flowerSummary.Success, "failed", flowerSummary.Failed)
 			}
 		}
 	}
@@ -379,16 +401,16 @@ func (c *accountTaskCoordinator) quarantineAutoRateRun(ctx context.Context, acco
 	return quarantineErr
 }
 
-// dueAutoRateCandidates 读取本轮可尝试的本地评价候选；manual 为真时放行失败运行的冷却时间，其余规则不变。
-// 仓库未实现人工候选读取端口时回退到自动扫描口径，保证旧测试替身与兼容实现仍可用。
+// dueAutoRateCandidates 每账号每轮最多读取十个本地评价候选；manual 只允许越过失败冷却，其余保护不变。
+// 旧仓库缺少人工端口时使用自动候选查询，候选上限在两条路径均不放宽。
 func (c *accountTaskCoordinator) dueAutoRateCandidates(ctx context.Context, cookieID string, manual bool) ([]string, error) {
 	if manual {
 		// reader、ok 分别是人工候选读取端口的实现断言结果；未实现该端口时回退到自动扫描口径。
 		if reader, ok := c.repository.(accountTaskManualCandidateReader); ok {
-			return reader.DueAutoRateOrderIDsForManual(ctx, cookieID, 200)
+			return reader.DueAutoRateOrderIDsForManual(ctx, cookieID, 10)
 		}
 	}
-	return c.repository.DueAutoRateOrderIDs(ctx, cookieID, 200)
+	return c.repository.DueAutoRateOrderIDs(ctx, cookieID, 10)
 }
 
 // runAutoRate 只消费 WebSocket 已确认收货、且尚无卖家侧评价事实的本地完成订单；它不会以远端 MTOP 列表扫描发现候选订单。
@@ -407,6 +429,11 @@ func (c *accountTaskCoordinator) runAutoRate(ctx context.Context, settings db.Ac
 		return summary, fmt.Errorf("读取本地已评价订单: %w", err)
 	}
 	summary.Found = len(orderIDs)
+	// 仓储替身可能未遵守 limit，执行层也限制本轮最多十个订单，不增加并发。
+	if len(orderIDs) > 10 {
+		orderIDs = orderIDs[:10]
+		summary.Found = len(orderIDs)
+	}
 	if len(orderIDs) == 0 {
 		// err 保存本地候选为空时写入扫描时间的错误。
 		if err := c.repository.MarkRateScan(ctx, settings.CookieID, time.Now().UTC().Unix()); err != nil {
@@ -426,6 +453,9 @@ func (c *accountTaskCoordinator) runAutoRate(ctx context.Context, settings db.Ac
 	current := credential.cookieValue
 	// orderID 表示当前由买家确认收货 WebSocket 确认、可执行评价动作的订单。
 	for _, orderID := range orderIDs {
+		if ctx.Err() != nil {
+			return summary, ctx.Err()
+		}
 		// runKey 用于本次流程后续判断的运行Key
 		runKey := "rate:" + settings.CookieID + ":" + orderID
 		// claimed、err 保存本次运行领取结果及其数据库错误；人工入口只越过冷却时间，不越过次数上限与永久失败排除。

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"xianyu-go/internal/db"
@@ -181,6 +182,15 @@ func (r automationRunCoordinator) guardReplayAction(ctx context.Context, task Ta
 	reason := ""
 	if rule == nil || !rule.Enabled {
 		reason = "自动化规则不存在或已停用，停止剩余动作"
+	}
+	// 独立 manual_rule 键保留既有人工覆盖语义；新赠品入口与自动评价共用 buyer_reviewed 键才应用赠品准入。
+	if reason == "" && task.TriggerType == TriggerBuyerReviewed && !strings.HasPrefix(run.TriggerKey, "manual_rule:") && (task.Source == "manual" || isDeferredReplay(task) || taskAutomationRunID(task) > 0) {
+		// reviewReason、reviewErr 在每次赠品副作用前核对当前身份、状态与账号停用事实。
+		reviewReason, reviewErr := r.reviewReplayReason(ctx, task)
+		if reviewErr != nil {
+			return reviewErr
+		}
+		reason = reviewReason
 	}
 	if reason == "" && task.TriggerType == TriggerOrderPaid && (isDeferredReplay(task) || taskAutomationRunID(task) > 0) {
 		// order、readReason、readErr 在慢详情查询之后重新读取最新状态，旧快照不能恢复终态订单。

@@ -166,3 +166,26 @@ describe('useOrderQuery', /* 当前回调处理订单查询和导入 Hook 的请
     hook.unmount();
   });
 });
+
+test('本地刷新显示忙碌、完成与失败，不访问平台同步', /* 验证本地读取的可见反馈及旧数据保留。 */ async () => {
+  getAccountsMock.mockResolvedValue([]);
+  getItemsMock.mockResolvedValue([]);
+  getOrdersMock.mockResolvedValue({ success: true, data: [], total: 0, page: 1, page_size: 20, total_pages: 1 });
+  // hook 只持有本地查询依赖。
+  const hook = renderHook(/* 创建本地订单查询。 */ () => useOrderQuery());
+  await waitFor(/* 等待初次读取收束。 */ () => expect(hook.result.current.loading).toBe(false));
+  // resolve 提供本次本地刷新结果入口。
+  let resolve!: (value: Awaited<ReturnType<typeof getOrders>>) => void;
+  getOrdersMock.mockImplementationOnce(/* 本地读取在测试放行前保持忙碌。 */ () => new Promise(/* done 保存完成入口。 */ done => { resolve = done; }));
+  // pending 是本地按钮触发的唯一读取。
+  let pending!: Promise<void>;
+  act(/* 开始刷新。 */ () => { pending = hook.result.current.refreshOrders(); });
+  expect(hook.result.current.loading).toBe(true);
+  expect(hook.result.current.listNotice).toContain('正在读取');
+  await act(/* 返回空列表也必须有完成反馈。 */ async () => { resolve({ success: true, data: [], total: 0, page: 1, page_size: 20, total_pages: 1 }); await pending; });
+  expect(hook.result.current.listNotice).toContain('共 0 条订单');
+  getOrdersMock.mockRejectedValueOnce(new Error('本地数据库不可用'));
+  await act(/* 本地读取失败显示可操作原因。 */ async () => hook.result.current.refreshOrders());
+  expect(hook.result.current.listNotice).toContain('本地数据库不可用');
+  expect(hook.result.current.loading).toBe(false);
+});

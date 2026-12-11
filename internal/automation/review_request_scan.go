@@ -64,29 +64,29 @@ func (c reviewRuleConfig) effectiveLookbackHours() int {
 	return c.MaxLookbackHours
 }
 
-// parseReviewRuleConfig 封装parseReview规则配置业务协调。
+// parseReviewRuleConfig 将 raw 的求评价配置解析为等待策略；合法零小时覆盖默认，空值和非法值保留兼容默认。
 func parseReviewRuleConfig(raw string) reviewRuleConfig {
-	// cfg 用于本次流程后续判断的cfg
+	// cfg 保存首次等待72小时、后续24小时和最多一次的兼容默认。
 	cfg := reviewRuleConfig{AfterShippedHours: 72, RepeatIntervalHours: 24, MaxAttempts: 1}
 	if strings.TrimSpace(raw) == "" {
 		return cfg
 	}
-	// m 用于本次流程后续判断的m
+	// m 保存规则配置节点，不把缺省字段误判为显式零。
 	var m map[string]any
 	if json.Unmarshal([]byte(raw), &m) != nil {
 		return cfg
 	}
-	if // v 用于本次流程后续判断的v
-	v := intFromAny(m["after_shipped_hours"]); v > 0 {
-		cfg.AfterShippedHours = v
+	// hours、valid 是显式首次等待小时及合法标志，零小时必须生效。
+	if hours, valid := nonNegativeReviewHours(m["after_shipped_hours"]); valid {
+		cfg.AfterShippedHours = hours
 	}
-	if // v 用于本次流程后续判断的v
-	v := intFromAny(m["first_delay_hours"]); v > 0 {
-		cfg.AfterShippedHours = v
+	// hours、valid 保持历史 first_delay_hours 对新字段的覆盖优先级。
+	if hours, valid := nonNegativeReviewHours(m["first_delay_hours"]); valid {
+		cfg.AfterShippedHours = hours
 	}
-	if // v 用于本次流程后续判断的v
-	v := intFromAny(m["repeat_interval_hours"]); v > 0 {
-		cfg.RepeatIntervalHours = v
+	// hours、valid 是重复等待的非负整数小时，不接受负数、小数和空字符串。
+	if hours, valid := nonNegativeReviewHours(m["repeat_interval_hours"]); valid {
+		cfg.RepeatIntervalHours = hours
 	}
 	if // v 用于本次流程后续判断的v
 	v := intFromAny(m["max_attempts"]); v > 0 {

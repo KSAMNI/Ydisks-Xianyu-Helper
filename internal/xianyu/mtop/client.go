@@ -606,14 +606,14 @@ func IsCredentialRefreshableErr(err error) bool {
 	return IsSessionExpiredErr(err)
 }
 
-// mtopString 封装mtopString业务协调。
+// mtopString 将 v 的平台标量转为文本，数值金额必须保留小数，不能按整数截断。
 func mtopString(v any) string {
-	switch // x 用于本次流程后续判断的x
-	x := v.(type) {
+	// x 是当前标量的具体值，格式转换不进行金额计算或重试请求。
+	switch x := v.(type) {
 	case string:
 		return x
 	case float64:
-		return strconv.FormatInt(int64(x), 10)
+		return strconv.FormatFloat(x, 'f', -1, 64)
 	case int:
 		return strconv.Itoa(x)
 	case json.Number:

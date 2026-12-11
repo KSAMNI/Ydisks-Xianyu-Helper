@@ -41,6 +41,11 @@ func TestCenter_ReviewRolesKeepRuleExecution(t *testing.T) {
 					t.Fatal(ruleErr)
 				}
 			}
+			// itemErr 保存卖家本地商品证据，未知角色必须证明历史卖家身份；买家账号不保存该商品。
+			if itemErr := store.Items.Upsert(ctx, &db.ItemInfoRow{CookieID: "cid", ItemID: "1063217820795", ItemTitle: "历史卖家商品"}); itemErr != nil {
+				t.Fatal(itemErr)
+			}
+
 			// sender 是本地假发送器，不访问平台或发送真实消息。
 			sender := &testSender{}
 			// center 使用真实事实记录、规则匹配和运行幂等流程。

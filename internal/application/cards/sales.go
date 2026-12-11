@@ -29,6 +29,8 @@ const (
 
 // SaleRecord 是应用层的卡密售出记录，Content 为已发出的卡密明文，只允许所有者读取。
 type SaleRecord struct {
+	// CostCents 是消费时固定的成本快照，单位分；历史零值表示未设置成本。
+	CostCents int64
 	// ID 是售出记录标识。
 	ID int64
 	// CardID 是售出时的卡密组标识；卡密组之后被删除时仍保留。

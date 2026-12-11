@@ -19,8 +19,10 @@ var ErrAccountTaskRetryLimit = errors.New("账号任务已达到最大重试次�
 
 // AccountTaskSettings 用于本次流程后续判断的账号任务设置
 type AccountTaskSettings struct {
-	CookieID          string `json:"account_id"`
-	AutoRateEnabled   bool   `json:"auto_rate_enabled"`
+	CookieID        string `json:"account_id"`
+	AutoRateEnabled bool   `json:"auto_rate_enabled"`
+	// AutoFlowerEnabled 是买家确认收货后自动求小红花开关，缺省关闭。
+	AutoFlowerEnabled bool   `json:"auto_flower_enabled"`
 	RateContent       string `json:"rate_content"`
 	AutoPolishEnabled bool   `json:"auto_polish_enabled"`
 	PolishTime        string `json:"polish_time"`
@@ -59,22 +61,23 @@ func defaultAccountTaskSettings(cookieID string) AccountTaskSettings {
 	return AccountTaskSettings{CookieID: cookieID, RateContent: "不错的买家，交易愉快", PolishTime: "03:00"}
 }
 
-// Get 读取当前值。
+// Get 读取 cookieID 的任务设置；求花默认关闭，ctx 控制本地查询取消。
 func (s *AccountTaskStore) Get(ctx context.Context, cookieID string) (AccountTaskSettings, error) {
-	// result 用于本次流程后续判断的结果
+	// result 包含未创建配置时的兼容默认值。
 	result := defaultAccountTaskSettings(cookieID)
-	// rateEnabled、polishEnabled 用于本次流程后续判断的rateEnabled、polish启用状态
-	var rateEnabled, polishEnabled int
+	// rateEnabled、polishEnabled、flowerEnabled 保存数据库整数开关。
+	var rateEnabled, polishEnabled, flowerEnabled int
 	// err 用于本次流程后续判断的err
 	err := s.DB.QueryRowContext(ctx, `SELECT auto_rate_enabled,rate_content,auto_polish_enabled,polish_time,
-		last_rate_scan_at,last_polish_date,last_polish_at FROM account_task_settings WHERE cookie_id=?`, cookieID).Scan(
+		last_rate_scan_at,last_polish_date,last_polish_at,auto_flower_enabled FROM account_task_settings WHERE cookie_id=?`, cookieID).Scan(
 		&rateEnabled, &result.RateContent, &polishEnabled, &result.PolishTime, &result.LastRateScanAt,
-		&result.LastPolishDate, &result.LastPolishAt)
+		&result.LastPolishDate, &result.LastPolishAt, &flowerEnabled)
 	if errors.Is(err, sql.ErrNoRows) {
 		return result, nil
 	}
 	result.AutoRateEnabled = rateEnabled != 0
 	result.AutoPolishEnabled = polishEnabled != 0
+	result.AutoFlowerEnabled = flowerEnabled != 0
 	return result, err
 }
 
@@ -91,16 +94,17 @@ func (s *AccountTaskStore) Upsert(ctx context.Context, settings AccountTaskSetti
 	now := time.Now().UTC().Unix()
 	// query 用于本次流程后续判断的查询
 	query := `INSERT INTO account_task_settings
-		(cookie_id,auto_rate_enabled,rate_content,auto_polish_enabled,polish_time,last_rate_scan_at,last_polish_date,last_polish_at,created_at,updated_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?)` + dialectUpsert(s.Dialect, []string{"cookie_id"}, map[string]string{
+		(cookie_id,auto_rate_enabled,rate_content,auto_polish_enabled,polish_time,last_rate_scan_at,last_polish_date,last_polish_at,created_at,updated_at,auto_flower_enabled)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?)` + dialectUpsert(s.Dialect, []string{"cookie_id"}, map[string]string{
 		"auto_rate_enabled": "EXCLUDED.auto_rate_enabled", "rate_content": "EXCLUDED.rate_content",
 		"auto_polish_enabled": "EXCLUDED.auto_polish_enabled", "polish_time": "EXCLUDED.polish_time",
-		"updated_at": "EXCLUDED.updated_at",
+		"auto_flower_enabled": "EXCLUDED.auto_flower_enabled",
+		"updated_at":          "EXCLUDED.updated_at",
 	})
 	// err 用于本次流程后续判断的err
 	_, err := s.DB.ExecContext(ctx, query, settings.CookieID, boolInt(settings.AutoRateEnabled), settings.RateContent,
 		boolInt(settings.AutoPolishEnabled), settings.PolishTime, settings.LastRateScanAt, settings.LastPolishDate,
-		settings.LastPolishAt, now, now)
+		settings.LastPolishAt, now, now, boolInt(settings.AutoFlowerEnabled))
 	return err
 }
 
@@ -108,9 +112,9 @@ func (s *AccountTaskStore) Upsert(ctx context.Context, settings AccountTaskSetti
 func (s *AccountTaskStore) Enabled(ctx context.Context) ([]AccountTaskSettings, error) {
 	// rows、err 用于本次流程后续判断的rows、err
 	rows, err := s.DB.QueryContext(ctx, `SELECT s.cookie_id,s.auto_rate_enabled,s.rate_content,s.auto_polish_enabled,s.polish_time,
-		s.last_rate_scan_at,s.last_polish_date,s.last_polish_at
+		s.last_rate_scan_at,s.last_polish_date,s.last_polish_at,s.auto_flower_enabled
 		FROM account_task_settings s JOIN cookies c ON c.id=s.cookie_id
-		WHERE s.auto_rate_enabled=1 OR s.auto_polish_enabled=1 ORDER BY s.cookie_id`)
+		WHERE s.auto_rate_enabled=1 OR s.auto_polish_enabled=1 OR s.auto_flower_enabled=1 ORDER BY s.cookie_id`)
 	if err != nil {
 		return nil, err
 	}
@@ -120,14 +124,15 @@ func (s *AccountTaskStore) Enabled(ctx context.Context) ([]AccountTaskSettings, 
 	for rows.Next() {
 		// row 用于本次流程后续判断的row
 		var row AccountTaskSettings
-		// rate、polish 用于本次流程后续判断的rate、polish
-		var rate, polish int
+		// rate、polish、flower 是当前账号三个独立任务开关的整数存储值。
+		var rate, polish, flower int
 		if // err 用于本次流程后续判断的err
 		err := rows.Scan(&row.CookieID, &rate, &row.RateContent, &polish, &row.PolishTime,
-			&row.LastRateScanAt, &row.LastPolishDate, &row.LastPolishAt); err != nil {
+			&row.LastRateScanAt, &row.LastPolishDate, &row.LastPolishAt, &flower); err != nil {
 			return nil, err
 		}
 		row.AutoRateEnabled, row.AutoPolishEnabled = rate != 0, polish != 0
+		row.AutoFlowerEnabled = flower != 0
 		result = append(result, row)
 	}
 	return result, rows.Err()
@@ -337,4 +342,94 @@ func boolInt(v bool) int {
 		return 1
 	}
 	return 0
+}
+
+// DueAutoFlowerOrderIDs 只读取 cookieID 的本地确认收货事实，limit 最多五单。
+// 已尝试过的运行（包括失败及未知结果）均不自动重放；ctx 取消时返回查询错误。
+func (s *AccountTaskStore) DueAutoFlowerOrderIDs(ctx context.Context, cookieID string, limit int) ([]string, error) {
+	if limit <= 0 || limit > 5 {
+		limit = 5
+	}
+	// cutoff 是确认收货 72 小时窗口的 UTC 下界，now 排除未来错误时间事实。
+	cutoff, now := time.Now().UTC().Add(-72*time.Hour), time.Now().UTC()
+	// rows 与 queryErr 保存本地候选游标及读取错误；不访问平台接口。
+	rows, queryErr := s.DB.QueryContext(ctx, `SELECT o.order_id,o.completed_at FROM orders o
+		WHERE o.cookie_id=? AND o.deleted_at IS NULL AND o.order_status='completed' AND o.completed_at<>''
+		AND COALESCE(o.flower_requested_at,'')=''
+		AND NOT EXISTS (SELECT 1 FROM order_automation_stops stops WHERE stops.cookie_id=o.cookie_id AND stops.order_id=o.order_id)
+		AND NOT EXISTS (SELECT 1 FROM account_task_runs r WHERE r.cookie_id=o.cookie_id AND r.task_type='auto_flower' AND r.target_id=o.order_id)
+		ORDER BY o.completed_at DESC,o.order_id LIMIT 200`, cookieID)
+	if queryErr != nil {
+		return nil, queryErr
+	}
+	defer rows.Close()
+	// result 仅保存通过时间窗口核验的稳定订单标识。
+	result := make([]string, 0, limit)
+	for rows.Next() {
+		// orderID 和 completedRaw 是当前候选订单及原始本地完成时间。
+		var orderID, completedRaw string
+		if queryErr = rows.Scan(&orderID, &completedRaw); queryErr != nil {
+			return nil, queryErr
+		}
+		// completed 是跨方言 UTC 完成事实，非法时间不会成为候选。
+		completed := parseAccountFlowerTime(completedRaw)
+		if completed.IsZero() || completed.Before(cutoff) || completed.After(now) {
+			continue
+		}
+		result = append(result, orderID)
+		if len(result) == limit {
+			break
+		}
+	}
+	return result, rows.Err()
+}
+
+// parseAccountFlowerTime 将 raw 的历史 SQL 或 RFC3339 完成时间解释为 UTC；非法输入返回零值。
+func parseAccountFlowerTime(raw string) time.Time {
+	// layout 是各方言已有文本时间布局，按最精确格式优先解析。
+	for _, layout := range []string{time.RFC3339Nano, "2006-01-02 15:04:05.999999999Z07:00", "2006-01-02 15:04:05.999999999Z07", "2006-01-02 15:04:05"} {
+		// parsed 和 parseErr 是当前布局的时间事实及格式错误。
+		if parsed, parseErr := time.ParseInLocation(layout, strings.TrimSpace(raw), time.UTC); parseErr == nil {
+			return parsed
+		}
+	}
+	return time.Time{}
+}
+
+// MarkOrderFlowerRequested 在平台成功后为 cookieID 的 orderID 记录一次求花事实；不覆盖首次成功时间。
+// 订单缺失或归属变化时返回错误，调用方必须转人工核对，不能再次发起平台动作。
+func (s *AccountTaskStore) MarkOrderFlowerRequested(ctx context.Context, cookieID, orderID string) error {
+	// result 和 writeErr 保存归属限定的事实写入结果及错误。
+	result, writeErr := s.DB.ExecContext(ctx, `UPDATE orders SET flower_requested_at=CASE WHEN COALESCE(flower_requested_at,'')='' THEN ? ELSE flower_requested_at END
+		WHERE cookie_id=? AND order_id=? AND deleted_at IS NULL`, time.Now().UTC().Format(time.RFC3339Nano), cookieID, orderID)
+	if writeErr != nil {
+		return writeErr
+	}
+	// affected 和 countErr 用于识别订单被并发删除或归属变更，不把零行当成功。
+	affected, countErr := result.RowsAffected()
+	if countErr != nil {
+		return countErr
+	}
+	if affected == 0 {
+		return errors.New("求花成功但本地订单身份已变化，需要人工核对")
+	}
+	return nil
+}
+
+// CheckAutoFlowerOrder 在平台动作前复核 cookieID、orderID 当前归属和完成窗口；无订单返回不可执行，查询错误不失败放行。
+func (s *AccountTaskStore) CheckAutoFlowerOrder(ctx context.Context, cookieID, orderID string) (bool, error) {
+	// completedRaw 是当前本地完成时间，仅 completed 且未成功求花的订单可返回。
+	var completedRaw string
+	// queryErr 是本地身份和状态核验错误，不读取任何账号凭证。
+	queryErr := s.DB.QueryRowContext(ctx, `SELECT completed_at FROM orders WHERE cookie_id=? AND order_id=?
+		AND deleted_at IS NULL AND order_status='completed' AND COALESCE(flower_requested_at,'')=''`, cookieID, orderID).Scan(&completedRaw)
+	if errors.Is(queryErr, sql.ErrNoRows) {
+		return false, nil
+	}
+	if queryErr != nil {
+		return false, queryErr
+	}
+	// completed 和 now 是完成事实及核验时钟，防止未来时间或超期事实触发求花。
+	completed, now := parseAccountFlowerTime(completedRaw), time.Now().UTC()
+	return !completed.IsZero() && !completed.After(now) && !completed.Before(now.Add(-72*time.Hour)), nil
 }

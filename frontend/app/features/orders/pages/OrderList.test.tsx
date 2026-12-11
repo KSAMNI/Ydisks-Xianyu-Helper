@@ -12,12 +12,17 @@ const orderListMocks = vi.hoisted(/* orderListMockFactory 创建订单页面共�
   setSearchText: vi.fn(),
   setPage: vi.fn(),
   loadOrders: vi.fn(),
+  refreshOrders: vi.fn(),
   syncOrders: vi.fn(),
   syncSingleOrder: vi.fn(),
   manualShipOrder: vi.fn(),
   updateOrder: vi.fn(),
   deleteOrder: vi.fn(),
   getOrderDeliveredCards: vi.fn(),
+  getOwnershipApproval: vi.fn(),
+  approveOwnership: vi.fn(),
+  revokeOwnershipApproval: vi.fn(),
+  sendReviewGift: vi.fn(),
 }));
 
 vi.mock('../hooks', /* ordersHooksMockFactory 提供订单查询与导入 Hook 替身。 */ () => ({
@@ -35,6 +40,8 @@ vi.mock('../hooks', /* ordersHooksMockFactory 提供订单查询与导入 Hook �
     totalPages: 3,
     loading: false,
     loadOrders: orderListMocks.loadOrders,
+    refreshOrders: orderListMocks.refreshOrders,
+    listNotice: null,
     accountName: /* accountNameMock 返回订单筛选账号名称。 */ () => '主账号 · account',
     accountNickname: /* accountNicknameMock 返回订单行账号名称。 */ () => '主账号',
     getItemNameById: /* itemNameMock 返回订单商品名称。 */ (_cookieId: string, _itemId: string, orderItemTitle?: string) => orderItemTitle || '测试商品',
@@ -48,6 +55,12 @@ vi.mock('../api', /* ordersApiMockFactory 提供订单页面动作 API 替身。
   updateOrder: orderListMocks.updateOrder,
   deleteOrder: orderListMocks.deleteOrder,
   getOrderDeliveredCards: orderListMocks.getOrderDeliveredCards,
+  getOrderRefreshJob: vi.fn(),
+  orderSyncErrorMessage: /* error 是本地动作失败，fallback 是无异常说明时的兜底。 */ (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback,
+  getOwnershipApproval: orderListMocks.getOwnershipApproval,
+  approveOwnership: orderListMocks.approveOwnership,
+  revokeOwnershipApproval: orderListMocks.revokeOwnershipApproval,
+  sendReviewGift: orderListMocks.sendReviewGift,
 }));
 
 vi.mock('../components/OrderFilterBar', /* filterBarMockFactory 提供订单筛选栏替身。 */ () => {
@@ -97,6 +110,10 @@ describe('OrderList 页面组合行为', /* 当前回调验证订单筛选、编
     vi.clearAllMocks();
     orderListMocks.orders = [orderFixture];
     orderListMocks.loadOrders.mockResolvedValue(undefined);
+    orderListMocks.getOwnershipApproval.mockResolvedValue(null);
+    orderListMocks.approveOwnership.mockResolvedValue({ order_id: 'order-1', target_cookie_id: 'account-1', approved_at: 1 });
+    orderListMocks.revokeOwnershipApproval.mockResolvedValue({ success: true });
+    orderListMocks.sendReviewGift.mockResolvedValue({ started: 1, queued: false });
     orderListMocks.syncOrders.mockResolvedValue({ success: true, message: '同步完成' });
     orderListMocks.syncSingleOrder.mockResolvedValue({ success: true, message: '订单已同步' });
     orderListMocks.manualShipOrder.mockResolvedValue({ results: [{ success: true, message: '发货成功' }] });
@@ -124,8 +141,8 @@ describe('OrderList 页面组合行为', /* 当前回调验证订单筛选、编
     fireEvent.change(screen.getByPlaceholderText('搜索订单号/商品/买家...'), { target: { value: 'order-1' } });
     expect(orderListMocks.setSearchText).toHaveBeenCalledWith('order-1');
 
-    fireEvent.click(screen.getByText('一键同步订单'));
-    await waitFor(/* syncAssertion 等待订单同步 API 完成。 */ () => expect(orderListMocks.syncOrders).toHaveBeenCalledWith(undefined, 'all'));
+    fireEvent.click(screen.getByText('从闲鱼同步'));
+    await waitFor(/* syncAssertion 等待订单同步 API 完成并确认状态监听已接入。 */ () => expect(orderListMocks.syncOrders).toHaveBeenCalledWith(undefined, 'all', expect.objectContaining({ onStatus: expect.any(Function) })));
     expect(orderListMocks.loadOrders).toHaveBeenCalled();
     expect(window.alert).toHaveBeenCalledWith('同步完成');
 
@@ -200,4 +217,13 @@ describe('OrderList 页面组合行为', /* 当前回调验证订单筛选、编
     expect(pageUpdaters[0][0](2)).toBe(1);
     expect(pageUpdaters[1][0](2)).toBe(3);
   });
+});
+
+test('本地刷新按钮明确区分平台同步且不会创建后台任务', /* 验证刷新入口只调用本地列表动作。 */ () => {
+  vi.clearAllMocks();
+  render(<OrderList />);
+  fireEvent.click(screen.getByRole('button', { name: '刷新当前列表' }));
+  expect(orderListMocks.refreshOrders).toHaveBeenCalledTimes(1);
+  expect(orderListMocks.syncOrders).not.toHaveBeenCalled();
+  cleanup();
 });

@@ -68,6 +68,10 @@ func (c *Center) reviewGiftWindowGate(ctx context.Context, task Task, rule db.Au
 	if task.TriggerType != TriggerBuyerReviewed {
 		return reviewGiftWindowDecision{}, nil
 	}
+	// 明确人工补发沿用已有人工覆盖语义；仅绕过评价时间窗，不伪造 WS 评价或绕过其他准入。
+	if task.Source == "manual" {
+		return reviewGiftWindowDecision{}, nil
+	}
 	// hours、valid 保存时间窗小时数和配置合法性。
 	hours, valid := reviewGiftWindowHours(rule.ConfigJSON)
 	if !valid {

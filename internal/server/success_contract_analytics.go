@@ -193,6 +193,12 @@ type salesStatsResponse struct {
 	RefundedAmount float64 `json:"refunded_amount"`
 	// RefundedOrders 是计入退货货款的订单数。
 	RefundedOrders int `json:"refunded_orders"`
+	// TotalCostCents 是所选销售范围内卡密售出成本快照的整数分合计。
+	TotalCostCents int64 `json:"total_cost_cents"`
+	// GrossProfitCents 是销售额减同范围售出成本的整数分，非净利润。
+	GrossProfitCents int64 `json:"gross_profit_cents"`
+	// CostedOrders 是具有售出成本快照的去重订单数。
+	CostedOrders int `json:"costed_orders"`
 	// Daily 是按用户本地日期聚合的销售明细。
 	Daily []salesDailyStatsResponse `json:"daily"`
 }

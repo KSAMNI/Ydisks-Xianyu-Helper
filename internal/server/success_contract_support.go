@@ -85,6 +85,8 @@ type cardResponse struct {
 	UserID int64 `json:"user_id,omitempty"`
 	// SoldCount 是该卡密组已确认售出的记录数，来自售出台账。
 	SoldCount int64 `json:"sold_count"`
+	// UnitCostCents 是卡密单份成本的整数分，售出后使用台账快照而不是此可编辑值。
+	UnitCostCents int64 `json:"unit_cost_cents"`
 }
 
 // cardBatchResponse 是卡券批量创建接口的具名响应 DTO。
@@ -426,6 +428,8 @@ type accountTaskSettingsResponse struct {
 	AccountID string `json:"account_id"`
 	// AutoRateEnabled 表示自动评价是否启用。
 	AutoRateEnabled bool `json:"auto_rate_enabled"`
+	// AutoFlowerEnabled 表示确认收货 72 小时内的求小红花扫描是否开启。
+	AutoFlowerEnabled bool `json:"auto_flower_enabled"`
 	// RateContent 是自动评价文案。
 	RateContent string `json:"rate_content"`
 	// AutoPolishEnabled 表示自动擦亮是否启用。

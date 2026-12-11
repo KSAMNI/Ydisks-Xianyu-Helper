@@ -29,6 +29,8 @@ type AccountTaskSettings struct {
 	CookieID string `json:"account_id"`
 	// AutoRateEnabled 表示是否启用自动评价。
 	AutoRateEnabled bool `json:"auto_rate_enabled"`
+	// AutoFlowerEnabled 开启后仅消费本地确认收货 72 小时内订单，默认关闭。
+	AutoFlowerEnabled bool `json:"auto_flower_enabled"`
 	// RateContent 是自动评价使用的文字内容。
 	RateContent string `json:"rate_content"`
 	// AutoPolishEnabled 表示是否启用商品擦亮。

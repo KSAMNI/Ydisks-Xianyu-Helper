@@ -53,6 +53,10 @@ export interface OrderQueryState {
   loading: boolean;
   // loadOrders 刷新当前筛选条件下的订单列表。
   loadOrders: () => Promise<void>;
+  // refreshOrders 仅刷新本地分页并展示结果，不调用闲鱼同步。
+  refreshOrders: () => Promise<void>;
+  // listNotice 是本地刷新成功或读取失败的提示。
+  listNotice: string | null;
   // accountName 将账号 ID 转换为筛选下拉框展示名称。
   accountName: (cookieId: string) => string;
   // accountNickname 将账号 ID 转换为订单行展示名称。

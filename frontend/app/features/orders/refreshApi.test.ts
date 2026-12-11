@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import { syncOrders } from './api';
+import { getOrderRefreshJob, syncOrders } from './api';
 
 afterEach(/* 清理订单契约请求的全局网络替身。 */ () => vi.unstubAllGlobals());
 
@@ -17,4 +17,34 @@ test.each([false, true])('刷新计数兼容老任务并保留新任务统计，
     expect(result.summary).toMatchObject({ restored: counts.restored ?? 0, reassigned: counts.reassigned ?? 0 });
     expect(result.message).toBe('同步完成');
   }
+});
+
+test('进度回调仅消费既有任务状态，不增加请求', /* 验证创建、轮询和终态三个真实状态。 */ async () => {
+  // response 是终态完整结果。
+  const response = { partial_failure: false, message: '完成', summary: { discovered: 0, list_updated: 0, soft_deleted: 0, detail_total: 0, total: 0, updated: 0, no_change: 0, failed: 0 }, results: [] };
+  // fetchMock 只包含一次创建和两次既有轮询。
+  const fetchMock = vi.fn().mockResolvedValueOnce(Response.json({ success: true, job_id: 'job-progress', status: 'queued' })).mockResolvedValueOnce(Response.json({ success: true, job_id: 'job-progress', status: 'running' })).mockResolvedValueOnce(Response.json({ success: true, job_id: 'job-progress', status: 'succeeded', result: response }));
+  // onStatus 记录适配层展示事件，不触发网络。
+  const onStatus = vi.fn();
+  vi.stubGlobal('fetch', fetchMock);
+  await syncOrders(undefined, undefined, { pollLimit: 2, pollIntervalMs: 0, onStatus });
+  expect(fetchMock).toHaveBeenCalledTimes(3);
+  expect(onStatus.mock.calls).toEqual([['queued', 'job-progress'], ['running', 'job-progress'], ['succeeded', 'job-progress']]);
+});
+
+test.each([false, true])('既有任务状态查询归一终态结果，结果存在=%s', /* withResult 区分运行中和已完成的本地任务。 */ async withResult => {
+  // response 是服务端任务的完整结果，旧记录没有恢复计数。
+  const response = { partial_failure: false, message: '完成', summary: { discovered: 0, list_updated: 0, soft_deleted: 0, detail_total: 0, total: 0, updated: 0, no_change: 0, failed: 0 }, results: [] };
+  // fetchMock 只提供一次本地 GET，不创建平台任务。
+  const fetchMock = vi.fn().mockResolvedValueOnce(Response.json({ success: true, job_id: 'existing', status: withResult ? 'succeeded' : 'running', ...(withResult ? { result: response } : {}) }));
+  vi.stubGlobal('fetch', fetchMock);
+  // job 是 adapter 转换后的既有任务。
+  const job = await getOrderRefreshJob('existing');
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  // request 是共享契约层创建的只读请求。
+  const request = fetchMock.mock.calls[0][0] as Request;
+  expect(request.method).toBe('GET');
+  expect(request.url).toContain('/api/v1/orders/refresh/existing');
+  if (withResult) expect(job.result?.summary).toMatchObject({ restored: 0, reassigned: 0 });
+  else expect(job.result).toBeUndefined();
 });

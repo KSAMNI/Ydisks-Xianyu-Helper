@@ -46,6 +46,8 @@ type Store struct {
 	Renewal        *RenewalStore
 	LoginLogs      *AccountLoginLogs
 	RiskLogs       *RiskControlLogs
+	// TokenRisks 保存跨实例消息 Token 风控阻断，不包含平台凭证。
+	TokenRisks *AccountTokenRisks
 	// SecurityAudit 保存敏感配置访问审计记录。
 	SecurityAudit *SecurityAuditLogs
 	Chats         *ChatStore
@@ -117,6 +119,7 @@ func NewStore(db *sql.DB, dialect Dialect) *Store {
 		Renewal:           &RenewalStore{DB: db, Dialect: dialect},
 		LoginLogs:         &AccountLoginLogs{DB: db},
 		RiskLogs:          &RiskControlLogs{DB: db, Dialect: dialect},
+		TokenRisks:        &AccountTokenRisks{DB: db, Dialect: dialect},
 		SecurityAudit:     &SecurityAuditLogs{DB: db},
 		Chats:             &ChatStore{DB: db, Dialect: dialect},
 		// OrderReviewFacts 与聊天仓储共用同一连接池与方言，保证评价事实与聊天卡片写入一致。

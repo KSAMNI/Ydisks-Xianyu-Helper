@@ -270,8 +270,8 @@ export interface OrderBatchResponse {
 export interface OrderBatchResult {
   /** 订单平台标识。 */
   order_id?: string;
-  /** 订单动作状态：failed、succeeded 或 reconciliation_required。 */
-  status?: 'failed' | 'succeeded' | 'reconciliation_required';
+  /** 订单动作状态；needs_confirmation 表示尚未执行且要求核对既有交付。 */
+  status?: 'failed' | 'succeeded' | 'reconciliation_required' | 'needs_confirmation';
   /** 表示该订单是否处理成功。 */
   success?: boolean;
   /** 该订单处理结果说明。 */

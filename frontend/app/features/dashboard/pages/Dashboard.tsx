@@ -142,12 +142,14 @@ const Dashboard: React.FC = () => {
   // totalAmount 订单总金额。
   const totalAmount = analytics.revenue_stats.total_amount || 0;
 
-  // timeRangeOptions time范围Options，负责当前功能中的对应处理。
+  // timeRangeOptions 是快捷范围按钮的键与中文标签；本周为本地周一至今天，本月为本地月初至今天，顺序按大致跨度递增。
   const timeRangeOptions = [
     { key: 'today' as TimeRange, label: '今天' },
     { key: 'yesterday' as TimeRange, label: '昨天' },
+    { key: 'week' as TimeRange, label: '本周' },
     { key: '3days' as TimeRange, label: '三天内' },
     { key: '7days' as TimeRange, label: '7天内' },
+    { key: 'month' as TimeRange, label: '本月' },
     { key: '30days' as TimeRange, label: '一个月内' },
     { key: 'custom' as TimeRange, label: '自定义' },
   ];

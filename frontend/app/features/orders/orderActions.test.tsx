@@ -60,7 +60,7 @@ const createActionHook = () => {
 
 describe('useOrderActions 订单动作协调器', /* 当前回调验证订单动作成功、失败、取消和弹窗清理边界。 */ () => {
   beforeEach(/* 当前回调重置订单 API 和浏览器提示替身。 */ () => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
     orderActionMocks.syncOrders.mockResolvedValue({ message: '同步完成' });
     orderActionMocks.manualShipOrder.mockResolvedValue({ results: [{ success: true, message: '发货成功' }] });
     orderActionMocks.syncSingleOrder.mockResolvedValue({ success: true, message: '同步完成' });
@@ -97,44 +97,34 @@ describe('useOrderActions 订单动作协调器', /* 当前回调验证订单动
     expect(window.alert).not.toHaveBeenCalledWith(expect.stringContaining('同步失败'));
   });
 
-  test('旧同步的仍在后台运行提示在新同步开始后被忽略', /* 当前回调验证后台运行提示同样受代次隔离。 */ async () => {
-    // rejectFirst 保存旧同步的失败入口，用于在新同步完成后再放行。
-    let rejectFirst: ((reason: unknown) => void) | undefined;
-    orderActionMocks.syncOrders.mockImplementationOnce(/* firstSync 模拟较早请求尚未返回。 */ () => new Promise<OrderRefreshResponse>(/* reject 保存旧同步失败入口。 */ (_resolve, reject) => { rejectFirst = reject; }))
-      .mockResolvedValueOnce({ message: '最新同步完成' });
-    // hook、loadOrders 保存订单动作协调器及其列表刷新替身。
+  test('后台同步尚未结束时重复点击不会创建新任务', /* 验证同一事件循环与等待期均保持单任务。 */ async () => {
+    // rejectFirst 保存正在运行任务的预算耗尽入口。
+    let rejectFirst!: (reason: Error) => void;
+    orderActionMocks.syncOrders.mockImplementationOnce(/* 单任务在测试释放前持续运行。 */ () => new Promise<OrderRefreshResponse>(/* reject 保存终态入口。 */ (_resolve, reject) => { rejectFirst = reject; }));
+    // hook、loadOrders 保存任务状态和本地刷新依赖。
     const { hook, loadOrders } = createActionHook();
-    // firstTask 启动旧同步但不等待它完成。
-    const firstTask = hook.result.current.handleSync();
-    await act(/* 完成最新同步并等待它刷新列表。 */ async () => { await hook.result.current.handleSync(); });
-    rejectFirst?.(new OrderRefreshStillRunningError('job-old'));
-    await act(/* 放行旧同步的后台运行错误。 */ async () => { await firstTask; });
+    // firstTask 是唯一已提交任务。
+    let firstTask!: Promise<void>;
+    act(/* 发起任务。 */ () => { firstTask = hook.result.current.handleSync(); });
+    await act(/* 重复点击不提交。 */ async () => hook.result.current.handleSync());
+    expect(orderActionMocks.syncOrders).toHaveBeenCalledTimes(1);
+    await act(/* 前端预算耗尽仍保留后台事实。 */ async () => { rejectFirst(new OrderRefreshStillRunningError('job-old')); await firstTask; });
     expect(loadOrders).toHaveBeenCalledTimes(1);
-    expect(window.alert).not.toHaveBeenCalledWith(expect.stringContaining('仍在后台进行'));
+    expect(hook.result.current.syncStage).toBe('background');
+    await act(/* 后台未终结时不能重新创建任务。 */ async () => hook.result.current.handleSync());
+    expect(orderActionMocks.syncOrders).toHaveBeenCalledTimes(1);
   });
 
-  test('晚到的旧批量同步结果不会覆盖最新请求的列表刷新和提示', /* 当前回调验证重复点击同步时旧任务响应的代次隔离。 */ async () => {
-    // resolveFirst 保存首次同步 API 适配器的延迟结果完成函数。
-    let resolveFirst: ((value: OrderRefreshResponse) => void) | undefined;
-    // firstCompletion 保存首次同步尚未完成的 API 适配器 Promise。
-    const firstCompletion = new Promise<OrderRefreshResponse>(/* resolve 保存首次同步的结果完成器。 */ resolve => { resolveFirst = resolve; });
-    orderActionMocks.syncOrders.mockImplementationOnce(/* firstSync 模拟较早请求尚未返回。 */ () => firstCompletion)
-      .mockResolvedValueOnce({ message: '最新同步完成' });
-    // actionContext 保存待验证代次隔离的订单动作 Hook。
+  test('同步成功后允许下一次操作并只刷新各自一次', /* 验证串行任务在终态释放提交锁。 */ async () => {
+    orderActionMocks.syncOrders.mockResolvedValueOnce({ message: '第一次同步完成' }).mockResolvedValueOnce({ message: '最新同步完成' });
+    // hook、loadOrders 保存串行操作依赖。
     const { hook, loadOrders } = createActionHook();
-
-    // firstTask 启动旧同步但不等待它完成。
-    const firstTask = hook.result.current.handleSync();
-    // secondTask 启动并完成后发起的最新同步。
-    const secondTask = hook.result.current.handleSync();
-    await act(/* completeSecond 完成最新同步并等待它刷新列表。 */ async () => { await secondTask; });
-    expect(loadOrders).toHaveBeenCalledTimes(1);
-    expect(window.alert).toHaveBeenCalledWith('最新同步完成');
-
-    resolveFirst?.({ partial_failure: false, message: '旧同步完成', summary: { restored: 0, reassigned: 0, discovered: 0, list_updated: 0, soft_deleted: 0, detail_total: 0, total: 0, updated: 0, no_change: 0, failed: 0 }, results: [] });
-    await act(/* completeFirst 放行旧任务；它不能再刷新列表或展示提示。 */ async () => { await firstTask; });
-    expect(loadOrders).toHaveBeenCalledTimes(1);
-    expect(window.alert).not.toHaveBeenCalledWith('旧同步完成');
+    await act(/* 第一轮收束。 */ async () => hook.result.current.handleSync());
+    expect(hook.result.current.syncStage).toBe('succeeded');
+    await act(/* 第二轮由用户再次发起。 */ async () => hook.result.current.handleSync());
+    expect(loadOrders).toHaveBeenCalledTimes(2);
+    expect(orderActionMocks.syncOrders).toHaveBeenCalledTimes(2);
+    expect(hook.result.current.syncNotice).toBe('最新同步完成');
   });
 
   test.each([true, false])('失败计数非零时不展示旧成功文案，partial_failure=%s', /* partialFailure 是后端批次标记，失败计数需独立生效。 */ async (partialFailure) => {
@@ -276,4 +266,18 @@ describe('useOrderActions 订单动作协调器', /* 当前回调验证订单动
     expect(hook.result.current.syncNotice).toContain('已强制获取最新订单详情');
     confirmMock.mockRestore();
   });
+});
+
+test.each([false, true])('既有交付必须二次确认，确认=%s', /* confirmed 控制用户是否授权可能重复交付。 */ async confirmed => {
+  vi.resetAllMocks();
+  vi.spyOn(window, 'confirm').mockReturnValue(confirmed);
+  orderActionMocks.manualShipOrder.mockResolvedValueOnce({ results: [{ status: 'needs_confirmation', message: '已有台账' }] }).mockResolvedValueOnce({ results: [{ success: true, message: '已处理' }] });
+  // hook 是当前订单发货弹窗。
+  const { hook } = createActionHook();
+  act(/* 打开当前订单。 */ () => hook.result.current.handleShip('order-1'));
+  await act(/* 提交完整流程，服务端先返回未执行。 */ async () => hook.result.current.executeShip('full_delivery'));
+  expect(orderActionMocks.manualShipOrder).toHaveBeenCalledTimes(confirmed ? 2 : 1);
+  if (confirmed) expect(orderActionMocks.manualShipOrder).toHaveBeenLastCalledWith(['order-1'], 'full_delivery', true);
+  else expect(hook.result.current.shipResult?.message).toContain('已取消');
+  vi.restoreAllMocks();
 });

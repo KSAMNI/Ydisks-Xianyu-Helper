@@ -10,6 +10,7 @@ import (
 
 	accountmanager "xianyu-go/internal/account"
 	orderapp "xianyu-go/internal/application/orders"
+	"xianyu-go/internal/automation"
 	"xianyu-go/internal/db"
 	"xianyu-go/internal/xianyu/cookierefresh"
 	"xianyu-go/internal/xianyu/mtop"
@@ -19,6 +20,12 @@ import (
 type OrderAutomation interface {
 	// ManualFullDelivery 执行一次订单完整发货并返回实际发送数量。
 	ManualFullDelivery(context.Context, *db.Order) (int, error)
+}
+
+// orderReviewGiftAutomation 是赠品可选能力；保留旧完整发货测试替身接口不变。
+type orderReviewGiftAutomation interface {
+	// ManualReviewGift 按 ctx 和 order 执行明确人工赠品，返回实际领取数与延迟标记。
+	ManualReviewGift(ctx context.Context, order *db.Order) (automation.ManualReviewGiftResult, error)
 }
 
 // OrderNotifier 定义订单发货结果所需的最小通知能力，通知实现不进入订单应用层。
@@ -46,6 +53,10 @@ type OrderRuntimeHooks struct {
 	// ManualFullDelivery 执行完整自动化发货；订单模型转换由装配回调负责。
 	ManualFullDelivery func(context.Context, *orderapp.Order) (int, error)
 	// UpdateRunningCookie 同步平台响应中的最新 Cookie 到账号运行实例。
+	// ManualReviewGift 执行明确人工补发赠品，不访问平台详情，ctx 控制生命周期，order 必须经过授权。
+	ManualReviewGift func(ctx context.Context, order *orderapp.Order) (orderapp.ReviewGiftOutcome, error)
+
+	// UpdateRunningCookie 将已提交的凭证变化同步到运行时，不在慢外部动作期间持有凭证锁。
 	UpdateRunningCookie func(context.Context, string, string)
 	// NotifyDelivery 发送手动发货结果通知。
 	NotifyDelivery func(string, string, string, string, string)
@@ -71,6 +82,17 @@ func NewOrderRuntimeHooks(client func() mtop.Client, manager *accountmanager.Man
 				return 0, errors.New("自动化中心未初始化")
 			}
 			return automation.ManualFullDelivery(ctx, OrderForAutomation(order))
+		},
+		// ManualReviewGift 回调以 ctx 的预算执行已授权 order；自动化结果由明确错误类别转换。
+		ManualReviewGift: func(ctx context.Context, order *orderapp.Order) (orderapp.ReviewGiftOutcome, error) {
+			// giftAutomation、supported 是构造期自动化依赖的赠品能力，不添加运行时 setter。
+			giftAutomation, supported := automation.(orderReviewGiftAutomation)
+			if !supported {
+				return orderapp.ReviewGiftOutcome{}, errors.New("评价赠品自动化未初始化")
+			}
+			// result、giftErr 是共享幂等运行的执行结果和明确拒绝原因。
+			result, giftErr := giftAutomation.ManualReviewGift(ctx, OrderForAutomation(order))
+			return orderapp.ReviewGiftOutcome{Started: result.Started, Queued: result.Queued}, normalizeReviewGiftError(giftErr)
 		},
 		UpdateRunningCookie: updateCookie,
 		NotifyDelivery: func(cookieID, buyerID, itemID, chatID, message string) {
@@ -127,6 +149,30 @@ func (r *OrderRuntime) ManualFullDelivery(ctx context.Context, order *orderapp.O
 		return 0, errors.New("自动化中心未初始化")
 	}
 	return r.hooks.ManualFullDelivery(ctx, order)
+}
+
+// normalizeReviewGiftError 将 giftErr 转为订单应用错误，不泄漏平台载荷或发卡正文。
+func normalizeReviewGiftError(giftErr error) error {
+	switch {
+	case errors.Is(giftErr, automation.ErrReviewGiftAlreadyHandled):
+		return orderapp.ErrReviewGiftAlreadySent
+	case errors.Is(giftErr, automation.ErrReviewGiftRetryPending):
+		return orderapp.ErrReviewGiftRetryPending
+	case errors.Is(giftErr, automation.ErrReviewGiftNoRule):
+		return orderapp.ErrReviewGiftNoRule
+	case errors.Is(giftErr, automation.ErrReviewGiftNotEligible), errors.Is(giftErr, db.ErrOrderAutomationStopped):
+		return orderapp.ErrReviewGiftNotEligible
+	default:
+		return giftErr
+	}
+}
+
+// ManualReviewGift 为 r 执行已授权 order 的人工赠品，ctx 控制既有运行生命周期。
+func (r *OrderRuntime) ManualReviewGift(ctx context.Context, order *orderapp.Order) (orderapp.ReviewGiftOutcome, error) {
+	if r == nil || r.hooks.ManualReviewGift == nil {
+		return orderapp.ReviewGiftOutcome{}, errors.New("评价赠品运行时未初始化")
+	}
+	return r.hooks.ManualReviewGift(ctx, order)
 }
 
 // MTopAvailable 判断平台客户端是否已由 Server 显式装配。

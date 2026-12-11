@@ -6270,6 +6270,77 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  "/api/v1/orders/{order_id}/ownership-approval":
+    parameters:
+      - {name: order_id, in: path, required: true, schema: {type: string}}
+    get:
+      operationId: getApiV1OrderOwnershipApproval
+      summary: 查询订单的人工改挂确认
+      security: [{cookieAuth: []}]
+      responses:
+        '200':
+          description: 当前用户的确认，未确认时 approval 为 null
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OrderOwnershipApprovalEnvelope'}
+        '401': {description: 未登录, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '404': {description: 订单不存在或无权操作, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '500': {description: 查询失败, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '400': {description: 请求错误, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+    put:
+      operationId: putApiV1OrderOwnershipApproval
+      summary: 明确确认订单改挂到同用户真实卖家账号
+      description: 只记录人工确认；实际改挂仍需目标账号已售同步的真实卖家证据，不调用平台查询猜测身份。
+      security: [{cookieAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/OrderOwnershipApprovalRequest'}
+      responses:
+        '200':
+          description: 已记录确认
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OrderOwnershipApprovalResponse'}
+        '400': {description: 请求错误, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '401': {description: 未登录, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '404': {description: 订单或目标账号不存在或无权操作, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '409': {description: 归属已变化或存在未解决发货结果, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '500': {description: 保存失败, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+    delete:
+      operationId: deleteApiV1OrderOwnershipApproval
+      summary: 撤销尚未执行的订单改挂确认
+      security: [{cookieAuth: []}]
+      responses:
+        '200':
+          description: 幂等撤销
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OperationResponse'}
+        '401': {description: 未登录, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '404': {description: 订单不存在或无权操作, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '500': {description: 撤销失败, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '400': {description: 请求错误, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+  "/api/v1/orders/{order_id}/review-gift":
+    post:
+      operationId: postApiV1OrderReviewGift
+      summary: 明确人工确认后补发订单评价赠品
+      description: 与自动评价共用 buyer_reviewed 幂等键；人工来源不伪造平台评价，仅绕过评价时间窗，保留整单停用、多件只发一份和未知发送结果保护。
+      parameters:
+        - {name: order_id, in: path, required: true, schema: {type: string}}
+      security: [{cookieAuth: []}]
+      responses:
+        '200':
+          description: 本次实际取得执行权的摘要
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OrderReviewGiftResponse'}
+        '400': {description: 没有匹配赠品规则, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '401': {description: 未登录, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '404': {description: 订单不存在或无权操作, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '409': {description: 已处理、待恢复、资格不符或结果未知, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '500': {description: 执行或保存失败, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
   "/api/v1/orders/{order_id}/delivered-cards":
     get:
       operationId: getApiV1OrdersByorder_idDeliveredCards
@@ -9007,10 +9078,11 @@ components:
         reply_once: {type: boolean}
     AccountTaskSettingsResponse:
       type: object
-      required: [account_id, auto_rate_enabled, rate_content, auto_polish_enabled, polish_time, last_rate_scan_at, last_polish_date, last_polish_at]
+      required: [account_id, auto_rate_enabled, auto_flower_enabled, rate_content, auto_polish_enabled, polish_time, last_rate_scan_at, last_polish_date, last_polish_at]
       properties:
         account_id: {type: string}
         auto_rate_enabled: {type: boolean}
+        auto_flower_enabled: {type: boolean, description: 默认关闭；仅对确认收货72小时内的本地订单求小红花，单轮最多5单，风险或不确定结果不自动重发}
         rate_content: {type: string}
         auto_polish_enabled: {type: boolean}
         polish_time: {type: string}
@@ -9023,6 +9095,7 @@ components:
       properties:
         account_id: {type: string}
         auto_rate_enabled: {type: boolean}
+        auto_flower_enabled: {type: boolean, description: 求小红花独立开关；缺省时关闭}
         rate_content: {type: string}
         auto_polish_enabled: {type: boolean}
         polish_time: {type: string}
@@ -9445,6 +9518,7 @@ components:
         description: {type: string}
         enabled: {type: boolean}
         delay_seconds: {type: integer}
+        unit_cost_cents: {type: integer, format: int64, minimum: 0, description: 单份卡密成本（分）；创建缺省为0，更新缺省保留旧值，显式0可清空}
         is_multi_spec: {type: boolean}
         spec_name: {type: string}
         spec_value: {type: string}
@@ -9524,7 +9598,7 @@ components:
         id: {type: integer}
     CardResponse:
       type: object
-      required: [id, name, type, text_content, data_content, image_url, image_path, description, enabled, delay_seconds, is_multi_spec, spec_name, spec_value]
+      required: [id, name, type, text_content, data_content, image_url, image_path, description, enabled, delay_seconds, is_multi_spec, spec_name, spec_value, unit_cost_cents]
       properties:
         id: {type: integer}
         name: {type: string}
@@ -9545,6 +9619,7 @@ components:
         spec_value: {type: string}
         user_id: {type: integer}
         sold_count: {type: integer, description: 该卡密组已确认售出的记录数。}
+        unit_cost_cents: {type: integer, format: int64, minimum: 0, description: 卡密单份成本（分）；编辑不改变历史售出台账快照}
     APICardConfigMutation:
       type: object
       required: [url]
@@ -9832,7 +9907,7 @@ components:
           type: string
     AccountDetailResponse:
       type: object
-      required: [id, has_cookie, enabled, auto_confirm, auto_consign, auto_bargain, remark, pause_duration, paused_until, paused, show_browser, username, nickname, avatar_url, login_method, last_login_at, profile_error, auto_rate_enabled, rate_content, auto_polish_enabled, polish_time, last_rate_scan_at, last_polish_date, last_polish_at]
+      required: [id, has_cookie, enabled, auto_confirm, auto_consign, auto_bargain, remark, pause_duration, paused_until, paused, show_browser, username, nickname, avatar_url, login_method, last_login_at, profile_error, auto_rate_enabled, auto_flower_enabled, rate_content, auto_polish_enabled, polish_time, last_rate_scan_at, last_polish_date, last_polish_at]
       properties:
         id:
           type: string
@@ -9870,6 +9945,9 @@ components:
           type: string
         auto_rate_enabled:
           type: boolean
+        auto_flower_enabled:
+          type: boolean
+          description: 默认关闭的求小红花独立开关
         rate_content:
           type: string
         auto_polish_enabled:
@@ -10445,12 +10523,17 @@ components:
       properties:
         order_ids: {type: array, items: {type: string}}
         ship_mode: {type: string, enum: [status_only, full_delivery]}
+        confirm_prior_delivery:
+          type: boolean
+          description: 明确确认已有发卡证据后仍执行完整人工发货；缺省不重复发卡。
     OrderBatchResult:
       type: object
       required: [message]
       properties:
         order_id: {type: string}
-        status: {type: string}
+        status:
+          type: string
+          description: 单项业务结果；needs_confirmation 表示已有发卡证据，必须明确确认后才可继续。
         success: {type: boolean}
         message: {type: string}
         cookie_id: {type: string}
@@ -10538,7 +10621,7 @@ components:
         truncated: {type: boolean}
     SalesStatsResponse:
       type: object
-      required: [sales_amount, sales_orders, received_amount, received_orders, refunded_amount, refunded_orders, daily]
+      required: [sales_amount, sales_orders, received_amount, received_orders, refunded_amount, refunded_orders, total_cost_cents, gross_profit_cents, costed_orders, daily]
       properties:
         sales_amount: {type: number}
         sales_orders: {type: integer}
@@ -10546,6 +10629,9 @@ components:
         received_orders: {type: integer}
         refunded_amount: {type: number}
         refunded_orders: {type: integer}
+        total_cost_cents: {type: integer, format: int64, description: 所选销售范围内已售卡密成本快照之和（分）}
+        gross_profit_cents: {type: integer, format: int64, description: 同一销售范围的销售金额减已售卡密成本（分）}
+        costed_orders: {type: integer, description: 有售出成本快照的订单数}
         daily: {type: array, items: {type: object, required: [date, sales_amount, received_amount, refunded_amount, order_count], properties: {date: {type: string}, sales_amount: {type: number}, received_amount: {type: number}, refunded_amount: {type: number}, order_count: {type: integer}}}}
     SessionStatusResponse:
       type: object
@@ -10938,3 +11024,29 @@ components:
         details:
           type: object
       additionalProperties: true
+    OrderOwnershipApprovalRequest:
+      type: object
+      required: [target_cookie_id]
+      properties:
+        target_cookie_id: {type: string, minLength: 1, description: 当前用户明确确认的真实卖家账号}
+    OrderOwnershipApprovalResponse:
+      type: object
+      required: [order_id, target_cookie_id, approved_at]
+      properties:
+        order_id: {type: string}
+        target_cookie_id: {type: string}
+        approved_at: {type: integer, format: int64, description: 人工确认时间（Unix秒）}
+    OrderOwnershipApprovalEnvelope:
+      type: object
+      required: [approval]
+      properties:
+        approval:
+          oneOf:
+            - {$ref: '#/components/schemas/OrderOwnershipApprovalResponse'}
+            - {type: 'null'}
+    OrderReviewGiftResponse:
+      type: object
+      required: [started, queued]
+      properties:
+        started: {type: integer, minimum: 0}
+        queued: {type: boolean}

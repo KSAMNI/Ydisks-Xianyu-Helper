@@ -5,11 +5,11 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"math"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
+
+	"xianyu-go/internal/money"
 )
 
 // orderAmountPattern 用于本次流程后续判断的订单AmountPattern
@@ -384,7 +384,7 @@ func orderUpsertAssignments(opts OrderUpsertOpts) ([]string, []any) {
 	return set, args
 }
 
-// NormalizeOrderAmount 把货币符号和千位分隔符规范为数据库及统计接口共同使用的十进制格式。
+// NormalizeOrderAmount 将 raw 的人民币金额规范为十进制文本；空文本保留未知金额，格式非法或超过一千万元返回 false。
 func NormalizeOrderAmount(raw string) (string, bool) {
 	raw = strings.TrimSpace(raw)
 	if strings.HasPrefix(raw, "¥") {
@@ -403,9 +403,9 @@ func NormalizeOrderAmount(raw string) (string, bool) {
 	} else if !orderAmountPattern.MatchString(raw) {
 		return "", false
 	}
-	// value、err 用于本次流程后续判断的value、err
-	value, err := strconv.ParseFloat(raw, 64)
-	if err != nil || math.IsInf(value, 0) || math.IsNaN(value) {
+	// amountErr 是整数分解析的格式或单笔上限错误，避免浮点数溢出及超限金额落库。
+	_, amountErr := money.ParseOrderAmountCents(raw)
+	if amountErr != nil {
 		return "", false
 	}
 	return raw, true

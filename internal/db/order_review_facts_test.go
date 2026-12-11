@@ -58,7 +58,7 @@ func TestOrderReviewFactsRejectsInvalidInput(t *testing.T) {
 		{name: "缺少账号", fact: OrderReviewFact{FactKey: "k", Outcome: ReviewFactOutcomeRecorded, Source: ReviewFactSourceWS}},
 		{name: "缺少去重键", fact: OrderReviewFact{CookieID: "acc", Outcome: ReviewFactOutcomeRecorded, Source: ReviewFactSourceWS}},
 		{name: "非法识别结果", fact: OrderReviewFact{CookieID: "acc", FactKey: "k", Outcome: "unknown", Source: ReviewFactSourceWS}},
-		{name: "非法来源", fact: OrderReviewFact{CookieID: "acc", FactKey: "k", Outcome: ReviewFactOutcomeRecorded, Source: "manual"}},
+		{name: "非法来源", fact: OrderReviewFact{CookieID: "acc", FactKey: "k", Outcome: ReviewFactOutcomeRecorded, Source: "invalid-source"}},
 	}
 	// testCase 是当前待验证的非法输入。
 	for _, testCase := range cases {
@@ -100,5 +100,28 @@ func TestChatMessagePersistsReviewClassification(t *testing.T) {
 	}
 	if loaded.ReviewActor != "buyer" || loaded.ReviewStage != "BUYER_RATE_SELLER" {
 		t.Fatalf("评价分类未持久化: %+v", loaded)
+	}
+}
+
+// TestOrderReviewFactsManualIsNotPlatformReview 使用 t 验证人工来源不携带平台阶段或评价方证明。
+func TestOrderReviewFactsManualIsNotPlatformReview(t *testing.T) {
+	// store、cleanup 是临时库及关闭责任。
+	store, cleanup := newTestDB(t)
+	defer cleanup()
+	// cookieID 是事实所属账号。
+	_, cookieID := seedAccount(t, store)
+	// ctx 控制本地查询生命周期。
+	ctx := context.Background()
+	// fact 是人工操作记录，刻意不填写任何平台阶段字段。
+	fact := OrderReviewFact{CookieID: cookieID, OrderID: "manual-order", FactKey: "manual_review_gift:manual-order", Source: ReviewFactSourceManual, Outcome: ReviewFactOutcomeRecorded, Reason: "operator_confirmed_review_gift"}
+	// inserted、err 是首次写入结果与数据库错误。
+	inserted, err := store.OrderReviewFacts.Record(ctx, fact)
+	if err != nil || !inserted {
+		t.Fatalf("人工事实写入失败: %v", err)
+	}
+	// facts、readErr 用于核对来源与空平台证据。
+	facts, readErr := store.OrderReviewFacts.ListByOrder(ctx, cookieID, fact.OrderID)
+	if readErr != nil || len(facts) != 1 || facts[0].Source != ReviewFactSourceManual || facts[0].Actor != "" || facts[0].StageCode != "" || facts[0].StageKey != "" || facts[0].ConfirmWithReceipt {
+		t.Fatalf("人工来源误造平台评价: %v", readErr)
 	}
 }

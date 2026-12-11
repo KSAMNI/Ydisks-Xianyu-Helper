@@ -309,6 +309,7 @@ func (s *Server) listCookieDetails(w http.ResponseWriter, r *http.Request) {
 			ProfileError:      "",
 			AIEnabled:         false,
 			AutoRateEnabled:   tasks.AutoRateEnabled,
+			AutoFlowerEnabled: tasks.AutoFlowerEnabled,
 			RateContent:       tasks.RateContent,
 			AutoPolishEnabled: tasks.AutoPolishEnabled,
 			PolishTime:        tasks.PolishTime,
@@ -350,6 +351,7 @@ func (s *Server) getCookieDetails(w http.ResponseWriter, r *http.Request) {
 		Username: summary.Username, Nickname: cachedCookieSummaryNickname(summary), AvatarURL: summary.AvatarURL,
 		LoginMethod: summary.LoginMethod, LastLoginAt: summary.LastLoginAt, ProfileError: "", HasCookie: true,
 		AutoRateEnabled: tasks.AutoRateEnabled, RateContent: tasks.RateContent,
+		AutoFlowerEnabled: tasks.AutoFlowerEnabled,
 		AutoPolishEnabled: tasks.AutoPolishEnabled, PolishTime: tasks.PolishTime,
 		LastRateScanAt: tasks.LastRateScanAt, LastPolishDate: tasks.LastPolishDate, LastPolishAt: tasks.LastPolishAt,
 	})

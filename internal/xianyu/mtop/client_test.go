@@ -414,7 +414,7 @@ func TestMtopString(t *testing.T) {
 	}{
 		{"hello", "hello"},
 		{float64(123), "123"},
-		{float64(12.99), "12"},
+		{float64(12.99), "12.99"},
 		{int(456), "456"},
 		{json.Number("789"), "789"},
 		{nil, ""},

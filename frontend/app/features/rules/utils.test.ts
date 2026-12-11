@@ -18,6 +18,7 @@ parseJSONObject,
 shouldReplaceGeneratedName,
 normalizeRuleConfig,statusPill,withAllItemsConfirmation,withReviewGiftWindow,
 } from './utils';
+import { reviewHours, updateReviewHoursDraft } from './utils';
 
 // rule 是规则工具测试使用的最小规则对象。
 const rule = (overrides: Partial<ShippingRule> = {}): ShippingRule => ({
@@ -176,4 +177,22 @@ test('评价赠品时间窗读写与触发器归一化', /* 当前回调验证�
   expect(normalizeRuleConfig('order_paid', '{"review_gift_max_hours":48,"allow_all_items":true}')).toBe('{"allow_all_items":true}');
   expect(normalizeRuleConfig('order_paid', '{}')).toBe('{}');
   expect(reviewGiftWindowHours('{"review_gift_max_hours":9000}')).toBe(9000);
+});
+
+// 验证零小时与编辑过程空值不会被默认等待时长覆盖，非法输入不改变草稿。
+test('求评价非负整数和空草稿', /* 断言零小时、缺省和编辑中空字符串的不同业务语义。 */ () => {
+  expect(reviewHours(undefined, 72)).toBe(72);
+  expect(reviewHours('', 72)).toBe(72);
+  expect(reviewHours('0', 72)).toBe(0);
+  expect(reviewHours(1.5, 72)).toBe(72);
+  expect(reviewHours(-1, 72)).toBe(72);
+  expect(reviewLookbackHours('{"after_shipped_hours":0,"repeat_interval_hours":0}')).toBe(24);
+  expect(JSON.parse(buildReviewConfig('{"after_shipped_hours":0,"repeat_interval_hours":0}'))).toMatchObject({ after_shipped_hours: 0, repeat_interval_hours: 0 });
+  // empty 是用户清空当前字段的编辑中 JSON，不代表已提交的 0。
+  const empty = updateReviewHoursDraft(undefined, 'after_shipped_hours', '');
+  expect(JSON.parse(empty).after_shipped_hours).toBe('');
+  expect(JSON.parse(buildReviewConfig(empty, { max_attempts: 2 })).after_shipped_hours).toBe('');
+  expect(JSON.parse(updateReviewHoursDraft(empty, 'after_shipped_hours', '0')).after_shipped_hours).toBe(0);
+  expect(updateReviewHoursDraft(empty, 'after_shipped_hours', '-1')).toBe(empty);
+  expect(updateReviewHoursDraft(empty, 'after_shipped_hours', '1.5')).toBe(empty);
 });

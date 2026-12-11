@@ -37,6 +37,8 @@ import { useRuleActions } from '../ruleActions';
 import type { AutomationTriggerType,ReplyRule,RulesProps,RulesTab } from '../types';
 import { accentClasses,accountLabel,actionSummary,adjustPriceTarget,buildReviewConfig,reviewGiftWindowHours,reviewLookbackHours,cardActionsForTrigger,isDeliveryCardReady,needsAllItemsConfirmation,statusPill,triggerMeta,triggerOrder,withAllItemsConfirmation,withReviewGiftWindow } from '../utils';
 import { PageHeader } from '../../../../shared/ui/PageHeader';
+import { updateReviewHoursDraft } from '../utils';
+import { reviewHours } from '../utils';
 
 // Rules 是规则 feature 在旧页面目录下保留的兼容入口组件。
 const Rules: React.FC<RulesProps> = ({ initialDeliveryTarget, onDeliveryTargetHandled, auditPanel: AuditPanel }) => {
@@ -974,28 +976,27 @@ const Rules: React.FC<RulesProps> = ({ initialDeliveryTarget, onDeliveryTargetHa
                           <label className="block text-sm font-bold text-gray-700 mb-2">发货后等待小时</label>
                           <input
                             type="number"
-                            min="1"
-                            value={Number(reviewConfig.after_shipped_hours || 72)}
-                            onChange={/* 当前回调处理用户交互或异步状态变化。 */ event => setEditingAutomationRule({
+                            min="0"
+                            step="1"
+                            value={reviewConfig.after_shipped_hours === '' ? '' : reviewHours(reviewConfig.after_shipped_hours ?? reviewConfig.first_delay_hours, 72)}
+                            onChange={/* event 是当前小时输入；空字符串保留草稿，只有非负整数写回。 */ event => setEditingAutomationRule({
                               ...editingAutomationRule,
-                              config_json: buildReviewConfig(editingAutomationRule.config_json, {
-                                after_shipped_hours: Math.max(1, Number(event.target.value) || 72),
-                              }),
+                              config_json: updateReviewHoursDraft(editingAutomationRule.config_json, 'after_shipped_hours', event.target.value),
                             })}
                             className="w-full ios-input px-4 py-3 rounded-xl"
                           />
+                          <p className="mt-1 text-xs text-gray-500">0 小时表示下一轮扫描时发送，通常约 1 分钟。</p>
                         </div>
                         <div>
                           <label className="block text-sm font-bold text-gray-700 mb-2">再次求评间隔小时</label>
                           <input
                             type="number"
-                            min="1"
-                            value={Number(reviewConfig.repeat_interval_hours || 24)}
-                            onChange={/* 当前回调处理用户交互或异步状态变化。 */ event => setEditingAutomationRule({
+                            min="0"
+                            step="1"
+                            value={reviewConfig.repeat_interval_hours === '' ? '' : reviewHours(reviewConfig.repeat_interval_hours, 24)}
+                            onChange={/* event 是再次求评间隔输入，0 和空草稿不再回退默认 24 小时。 */ event => setEditingAutomationRule({
                               ...editingAutomationRule,
-                              config_json: buildReviewConfig(editingAutomationRule.config_json, {
-                                repeat_interval_hours: Math.max(1, Number(event.target.value) || 24),
-                              }),
+                              config_json: updateReviewHoursDraft(editingAutomationRule.config_json, 'repeat_interval_hours', event.target.value),
                             })}
                             className="w-full ios-input px-4 py-3 rounded-xl"
                           />

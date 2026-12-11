@@ -1,6 +1,8 @@
 // models 保存本 feature adapter 输出的 UI 模型；这些模型不直接代表 HTTP DTO。
 /** 由当前 feature adapter 归一后的 Card UI 模型；不直接暴露 HTTP DTO。 */
 export interface Card {
+  /** 每条 data/API 卡密的成本，单位整数分；0 表示未设置成本。 */
+  unit_cost_cents?: number;
   /** 卡券组数值主键。 */
   id: number;
   /** 卡券组名称。 */

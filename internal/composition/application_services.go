@@ -211,6 +211,7 @@ type settingsRuntimeTransport struct {
 }
 
 // Restart 使用进程生命周期 Context 重新创建账号实例，避免请求断开后留下半完成转换。
+// 账号设置中的启用或 Cookie 更新属于明确用户操作，可解除消息 Token 风控阻断。
 func (transport settingsRuntimeTransport) Restart(_ context.Context, accountID string) error {
 	// lifecycleCtx 是当前进程拥有的运行实例 Context；nil 表示组合根未正确启动。
 	lifecycleCtx := context.Context(nil)
@@ -220,7 +221,7 @@ func (transport settingsRuntimeTransport) Restart(_ context.Context, accountID s
 	if lifecycleCtx == nil {
 		return errors.New("账号运行时生命周期 Context 未初始化")
 	}
-	return transport.manager.Restart(lifecycleCtx, accountID)
+	return transport.manager.RestartForUser(lifecycleCtx, accountID)
 }
 
 // BeginStopping 建立账号停止 fencing，阻止其他运行时入口在停用转换中重新启动实例。
@@ -598,7 +599,7 @@ func buildOrderServices(dependencies Dependencies) (*orderapp.ServiceSet, *order
 	// 订单详情协调器由 RuntimeBundle 在自动发货与订单刷新启动前共同固定，避免两条路径绕过彼此的限流。
 	orderRuntime := adapter.NewOrderRuntimeAdapterWithOrderDetails(dependencies.OrderDependencies, dependencies.Manager, dependencies.Automation, dependencies.Notifier, dependencies.MTopClient, dependencies.UpdateRunningCookie, dependencies.SessionRecovery, dependencies.Logger, orderReconciliation, dependencies.OrderDetails, chatRefreshCallback)
 	// orderServices 保存应用层统一构造的订单业务服务集合。
-	orderServices := orderapp.NewServiceSet(orderRepository, orderRepository, orderRuntime, orderRuntime, dependencies.OrderDependencies.NewOrderRefreshJobRepository(), refreshOrderChunkSize)
+	orderServices := orderapp.NewServiceSetWithActions(orderRepository, orderRepository, orderRuntime, orderRuntime, dependencies.OrderDependencies.NewOrderRefreshJobRepository(), refreshOrderChunkSize, orderRepository, orderRepository, orderRuntime)
 	// orderRefreshRunner 是订单刷新后台 worker 与恢复扫描的生命周期拥有者。
 	orderRefreshRunner, orderRefreshRunnerErr := orderapp.NewRefreshJobRunner(
 		orderServices.RefreshJobs,

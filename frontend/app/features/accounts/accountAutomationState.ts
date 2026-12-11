@@ -5,6 +5,7 @@ import type { AccountTaskType } from './accountAutomationTypes';
 export const buildAccountTaskDefaults = (account: AccountDetail): AccountTaskSettings => ({
   account_id: account.id,
   auto_rate_enabled: account.auto_rate_enabled === true,
+  auto_flower_enabled: account.auto_flower_enabled === true,
   rate_content: account.rate_content || '不错的买家，交易愉快',
   auto_polish_enabled: account.auto_polish_enabled === true,
   polish_time: account.polish_time || '03:00',

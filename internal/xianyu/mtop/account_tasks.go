@@ -21,6 +21,38 @@ const (
 	PolishItemBackupAPI = "https://h5api.m.goofish.com/h5/mtop.idle.item.polish/1.0/"
 )
 
+// RequireFlowerAPI 是卖家发送求小红花卡片端点，与评价接口相互独立。
+const RequireFlowerAPI = "https://h5api.m.goofish.com/h5/mtop.taobao.idlemessage.red.flower/1.0/"
+
+// RequireFlower 为 tradeID 订单发送一次求花卡片；cookiesStr 是仅请求作用域使用的凭证，ctx 提供统一账号节流及取消。
+// 只发送一次 HTTP 请求，不在 Token、风控或未知结果时重发；调用方必须保留幂等和人工核对事实。
+func (c *ClientImpl) RequireFlower(ctx context.Context, cookiesStr, tradeID string) (*AccountTaskResult, error) {
+	tradeID = strings.TrimSpace(tradeID)
+	if tradeID == "" {
+		return nil, fmt.Errorf("订单号不能为空")
+	}
+	// decoded、updated 和 requestErr 是单次平台响应、会话更新及传输错误。
+	decoded, updated, requestErr := c.accountTaskRequestOnce(ctx, cookiesStr, RequireFlowerAPI,
+		"mtop.taobao.idlemessage.red.flower", "1.0", map[string]any{"orderId": tradeID}, "https://www.goofish.com/")
+	if requestErr != nil {
+		return nil, requestErr
+	}
+	if !hasMTopSuccess(decoded.Ret) {
+		return nil, c.mtopResponseFailure("mtop.taobao.idlemessage.red.flower", http.StatusOK, decoded.Ret, "")
+	}
+	return &AccountTaskResult{Success: true, Message: firstRet(decoded.Ret), UpdatedCookies: updated}, nil
+}
+
+// IsRequireFlowerRejectedErr 只识别平台明确的业务拒绝；网络、会话、Token 和风控均不能据此认定未发送。
+func IsRequireFlowerRejectedErr(err error) bool {
+	if err == nil || IsSessionExpiredErr(err) || IsRiskVerificationErr(err) || IsMTopTokenExpiredErr(err) {
+		return false
+	}
+	// kind 与 classified 是结构化平台错误类别及可信分类标志。
+	kind, classified := MTopErrorKindOf(err)
+	return classified && kind == MTopErrorBusiness
+}
+
 // AccountTaskResult 用于本次流程后续判断的账号任务结果
 type AccountTaskResult struct {
 	Success        bool

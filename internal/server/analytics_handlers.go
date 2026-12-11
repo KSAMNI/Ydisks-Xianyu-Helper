@@ -160,6 +160,7 @@ func salesStatsResponseFromApplication(result analyticsapp.SalesStats) salesStat
 		})
 	}
 	return salesStatsResponse{
+		TotalCostCents: result.TotalCostCents, GrossProfitCents: result.GrossProfitCents, CostedOrders: result.CostedOrders,
 		SalesAmount: result.SalesAmount, SalesOrders: result.SalesOrders,
 		ReceivedAmount: result.ReceivedAmount, ReceivedOrders: result.ReceivedOrders,
 		RefundedAmount: result.RefundedAmount, RefundedOrders: result.RefundedOrders,

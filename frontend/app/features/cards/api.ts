@@ -62,6 +62,7 @@ const apiConfigPayload = (data: CardAPIConfigInput) => ({
 
 // cardPayload 将 feature 表单映射为新版具名 API 请求载荷，并兼容旧字符串配置。
 const cardPayload = (data: CardMutation) => ({
+  unit_cost_cents: data.unit_cost_cents,
   name: data.name,
   type: data.type,
   api_config: typeof data.api_config === 'string' ? data.api_config : data.api_config ? apiConfigPayload(data.api_config) : undefined,

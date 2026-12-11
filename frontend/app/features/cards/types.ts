@@ -4,6 +4,8 @@ import type { Card,CardAppendResponse,CardBatchResponse } from './api';
 
 // AddCardForm 描述新增卡密组弹窗中的可编辑字段。
 export interface AddCardForm extends ImageSourceDraft {
+  /** unit_cost_cents 是每条卡密的非负整数分成本；默认0表示未设置。 */
+  unit_cost_cents?: number;
   // name 是卡密组名称。
   name: string;
   // type 是卡密交付类型。

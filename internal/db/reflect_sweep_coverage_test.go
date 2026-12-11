@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"reflect"
 	"testing"
 	"time"
@@ -73,13 +74,34 @@ func sweepStore(ctx context.Context, store *Store) int {
 				for argIndex := range args {
 					args[argIndex] = sweepArg(ctx, methodType.In(argIndex), variant)
 				}
+				// 本次调用返回的数据库资源由遍历器立即关闭，不能遗留事务占用临时库。
 				func() {
+					// 故障注入允许仓储 panic，但返回的资源仍需由本轮调用清理。
 					defer func() { _ = recover() }()
+					// results 保存反射调用的全部输出；事务和连接必须显式收口。
+					var results []reflect.Value
 					if methodType.IsVariadic() {
-						method.CallSlice(args)
-						return
+						results = method.CallSlice(args)
+					} else {
+						results = method.Call(args)
 					}
-					method.Call(args)
+					// result 是本轮输出，不忽略任何仓储方法。
+					for _, result := range results {
+						if !result.CanInterface() || (result.Kind() == reflect.Pointer && result.IsNil()) {
+							continue
+						}
+						// resource 是需要释放的数据库输出，仅关闭本次创建资源，不关闭共享 DB。
+						switch resource := result.Interface().(type) {
+						case *sql.Tx:
+							_ = resource.Rollback()
+						case *sql.Rows:
+							_ = resource.Close()
+						case *sql.Conn:
+							_ = resource.Close()
+						case *sql.Stmt:
+							_ = resource.Close()
+						}
+					}
 				}()
 				calls++
 			}

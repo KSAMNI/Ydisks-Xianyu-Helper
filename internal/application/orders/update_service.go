@@ -4,10 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"regexp"
-	"strconv"
 	"strings"
+
+	"xianyu-go/internal/money"
 )
 
 // UpdateRequest 描述订单更新用例允许修改的字段。
@@ -179,7 +179,7 @@ var orderAmountPattern = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)?$`)
 // groupedOrderAmountPattern 匹配带千位分隔符的非负金额。
 var groupedOrderAmountPattern = regexp.MustCompile(`^[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]+)?$`)
 
-// NormalizeOrderAmount 把货币符号和千位分隔符规范为十进制金额文本。
+// NormalizeOrderAmount 将 raw 的人民币金额规范为十进制文本；空文本保留未知金额，格式非法或超过一千万元返回 false。
 func NormalizeOrderAmount(raw string) (string, bool) {
 	raw = strings.TrimSpace(raw)
 	if strings.HasPrefix(raw, "¥") {
@@ -198,9 +198,9 @@ func NormalizeOrderAmount(raw string) (string, bool) {
 	} else if !orderAmountPattern.MatchString(raw) {
 		return "", false
 	}
-	// value 保存解析后的金额数值，用于拒绝 NaN 和无穷大。
-	value, err := strconv.ParseFloat(raw, 64)
-	if err != nil || math.IsInf(value, 0) || math.IsNaN(value) {
+	// amountErr 是整数分解析的格式或单笔上限错误，防止浮点数造成异常金额通过校验。
+	_, amountErr := money.ParseOrderAmountCents(raw)
+	if amountErr != nil {
 		return "", false
 	}
 	return raw, true

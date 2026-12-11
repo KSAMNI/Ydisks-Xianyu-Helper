@@ -554,12 +554,13 @@ func (c *ClientImpl) publishItemOnce(ctx context.Context, cookiesStr string, req
 	cat := mapFromAny(category["categoryPredictResult"])
 	// data 用于本次流程后续判断的数据
 	data := map[string]any{
-		"freebies":         false,
-		"itemTypeStr":      "b",
-		"quantity":         strconv.Itoa(req.Quantity),
-		"simpleItem":       "true",
-		"imageInfoDOList":  imagePayloads,
-		"itemTextDTO":      map[string]any{"desc": req.Description, "title": req.Title, "titleDescSeparate": false},
+		"freebies":        false,
+		"itemTypeStr":     "b",
+		"quantity":        strconv.Itoa(req.Quantity),
+		"simpleItem":      "true",
+		"imageInfoDOList": imagePayloads,
+		// 标题与描述独立提交，避免平台把标题吞入正文。
+		"itemTextDTO":      map[string]any{"desc": req.Description, "title": req.Title, "titleDescSeparate": true},
 		"itemLabelExtList": publishLabels(category),
 		"itemPriceDTO":     publishPriceDTO(req),
 		"userRightsProtocols": []any{map[string]any{

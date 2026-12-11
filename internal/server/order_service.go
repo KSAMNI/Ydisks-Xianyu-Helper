@@ -408,6 +408,8 @@ type manualShipRequest struct {
 	OrderIDs []string
 	// ShipMode 是发货模式。
 	ShipMode string
+	// ConfirmPriorDelivery 是操作者对已有交付证据的二次确认，不能绕过未知结果保护。
+	ConfirmPriorDelivery bool
 }
 
 // manualShipResult 描述批量手动发货结果。
@@ -423,7 +425,7 @@ type manualShipResult struct {
 // ManualShip 执行状态确认或完整自动化发货，并集中处理逐单失败而不中断批次的规则。
 func (a *orderHTTPAdapter) ManualShip(ctx context.Context, request manualShipRequest) (manualShipResult, error) {
 	// result 保存应用层手动发货结果。
-	result, err := a.services.ManualShip(ctx, orderapp.ManualShipRequest{UserID: request.UserID, OrderIDs: request.OrderIDs, ShipMode: request.ShipMode})
+	result, err := a.services.ManualShip(ctx, orderapp.ManualShipRequest{UserID: request.UserID, OrderIDs: request.OrderIDs, ShipMode: request.ShipMode, ConfirmPriorDelivery: request.ConfirmPriorDelivery})
 	if err != nil {
 		return manualShipResult{}, err
 	}
@@ -445,4 +447,24 @@ func manualShipResultFromApplication(result orderapp.ManualShipResult) manualShi
 		results = append(results, row)
 	}
 	return manualShipResult{SuccessCount: result.SuccessCount, FailedCount: result.FailedCount, Results: results}
+}
+
+// ApproveOwnership 为 a 委托 userID 对 orderID/targetCookieID 的明确改挂确认，ctx 控制本地事务。
+func (a *orderHTTPAdapter) ApproveOwnership(ctx context.Context, userID int64, orderID, targetCookieID string) (orderapp.OwnershipApproval, error) {
+	return a.services.ApproveOwnership(ctx, userID, orderID, targetCookieID)
+}
+
+// RevokeOwnership 为 a 撤销 userID 对 orderID 的确认，ctx 控制写入，重复撤销幂等。
+func (a *orderHTTPAdapter) RevokeOwnership(ctx context.Context, userID int64, orderID string) error {
+	return a.services.RevokeOwnership(ctx, userID, orderID)
+}
+
+// GetOwnershipApproval 为 a 查询 userID 对 orderID 的最小审批信息，ctx 控制读取。
+func (a *orderHTTPAdapter) GetOwnershipApproval(ctx context.Context, userID int64, orderID string) (orderapp.OwnershipApproval, bool, error) {
+	return a.services.GetOwnershipApproval(ctx, userID, orderID)
+}
+
+// SendReviewGift 为 a 委托 userID 的 orderID 明确人工赠品操作，ctx 控制既有运行生命周期。
+func (a *orderHTTPAdapter) SendReviewGift(ctx context.Context, userID int64, orderID string) (orderapp.ReviewGiftOutcome, error) {
+	return a.services.SendReviewGift(ctx, userID, orderID)
 }

@@ -38,7 +38,7 @@ func (h *ownershipEventHandler) HandleSystemEvent(ctx context.Context, task auto
 // TestMessageDispatch_ReviewOwnershipWithoutRules 使用 t 验证评价副本乱序、重放时，仅卖家事实落库且不生成自动化运行。
 // 同步调用真实消息分发入口保证每一步断言确定，不依赖等待时间或外部平台。
 func TestMessageDispatch_ReviewOwnershipWithoutRules(t *testing.T) {
-	// roles 保存接收副本的顺序；空角色表示已有协议允许的合法卖家评价。
+	// roles 保存副本顺序；空角色仅在本地商品证明接收账号为卖家时合法。
 	for _, roles := range [][]string{
 		{"buyer", "buyer"},
 		{"buyer", "seller", "buyer", "seller"},
@@ -66,6 +66,10 @@ func TestMessageDispatch_ReviewOwnershipWithoutRules(t *testing.T) {
 			// statusErr 保证买家账号启用，避免停用状态掩盖错误的事件投递。
 			if statusErr := store.Cookies.SetStatus(ctx, "buyer-account", true); statusErr != nil {
 				t.Fatal(statusErr)
+			}
+			// itemErr 为无角色卖家副本提供本地商品证据；买家账号仍没有该商品。
+			if itemErr := store.Items.Upsert(ctx, &db.ItemInfoRow{CookieID: "cid", ItemID: "1063217820795", ItemTitle: "本地卖家商品"}); itemErr != nil {
+				t.Fatal(itemErr)
 			}
 			// handler 将消息分发和真实 Center 串联；无规则时不得发生外部动作。
 			handler := &ownershipEventHandler{recordingHandler: &recordingHandler{}, center: automation.New(store, nil, nil)}

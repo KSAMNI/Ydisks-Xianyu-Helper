@@ -74,13 +74,13 @@ const pendingShipResumeMaxAttempts = 5
 type Scheduler struct {
 	// center 是调度器唯一使用的自动化中心，负责实际执行延迟、恢复和求评价任务。
 	center *Center
-	// interval 是账号任务、恢复任务和求评价任务的分钟级扫描周期。
+	// interval 是账号任务、付款恢复和求评价各自独立的分钟级周期。
 	interval time.Duration
 	// deferredInterval 是已持久化延迟动作的秒级扫描周期，不影响其他计划任务的扫描频率。
 	deferredInterval time.Duration
-	// runOnce 保证一个调度器实例只启动一个由调用方 Context 管理的循环。
+	// runOnce 保证只启动一组循环；所有子循环由 Run 的 ctx 取消并由同一个 WaitGroup 回收。
 	runOnce sync.Once
-	// done 在调度循环退出后关闭，供关闭流程等待全部调度工作停止。
+	// done 仅由 Run 在全部子循环 join 后关闭，WaitContext 不会提前返回。
 	done chan struct{}
 	// pendingShipMu 保护 pendingShipCooldown 与 pendingShipObserved。
 	pendingShipMu sync.Mutex
@@ -110,39 +110,55 @@ func NewScheduler(center *Center) *Scheduler {
 	}
 }
 
-// Run 周期扫描计划任务。调用方应在 goroutine 中启动，并用 ctx 控制生命周期。
+// Run 启动三个独立循环：账号 MTOP 任务、秒级延期动作、分钟级恢复及求评价。
+// ctx 由组合根拥有；Run 负责取消传播和 WaitGroup join，同类扫描不重叠，MTOP 仍经账号统一 pacer。
 func (s *Scheduler) Run(ctx context.Context) {
-	// nil Context 无法提供调度器停止信号，拒绝启动以免创建无法回收的 goroutine。
-	if ctx == nil {
+	if ctx == nil || s == nil || s.center == nil || s.center.store == nil {
 		return
 	}
-	if s == nil || s.center == nil || s.center.store == nil {
-		return
-	}
+	// 启动回调只由首次 Run 执行；重复 Run 不会增加平台 worker。
 	s.runOnce.Do(func() {
 		defer close(s.done)
 		if ctx.Err() != nil {
 			return
 		}
-		// generalTicker 驱动分钟级的账号、恢复与求评价扫描。
-		generalTicker := time.NewTicker(s.interval)
-		defer generalTicker.Stop()
-		// deferredTicker 只领取已到期的延迟动作，确保配置的秒数不会额外等待一分钟。
-		deferredTicker := time.NewTicker(s.deferredInterval)
-		defer deferredTicker.Stop()
-		s.scanDeferredTasks(ctx)
-		s.scan(ctx)
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-generalTicker.C:
-				s.scan(ctx)
-			case <-deferredTicker.C:
-				s.scanDeferredTasks(ctx)
+		// workers 由本次 Run 拥有，done 必须等待三个循环全部退出。
+		var workers sync.WaitGroup
+		workers.Add(3)
+		// 账号循环串行执行评价、擦亮及求花，避免新增并发 MTOP worker。
+		go func() { defer workers.Done(); s.runPeriodic(ctx, s.interval, s.center.scanAccountTasks) }()
+		// 延期循环独立于账号及付款恢复，不因慢平台调用错过秒级任务。
+		go func() { defer workers.Done(); s.runPeriodic(ctx, s.deferredInterval, s.scanDeferredTasks) }()
+		// 通用循环优先付款恢复，再执行有界求评价；保留付款恢复原有保护。
+		go func() { defer workers.Done(); s.runPeriodic(ctx, s.interval, s.scanGeneral) }()
+		workers.Wait()
+	})
+}
+
+// runPeriodic 串行执行 scan；ctx 取消后退出，interval 为周期，首次立即扫描，不积累并发任务。
+func (s *Scheduler) runPeriodic(ctx context.Context, interval time.Duration, scan func(context.Context)) {
+	// ticker 由本循环停止，扫描耗时过长时只保留一个到期信号。
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	scan(ctx)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if ctx.Err() == nil {
+				scan(ctx)
 			}
 		}
-	})
+	}
+}
+
+// scanGeneral 执行分钟级恢复及求评，不包含账号任务或秒级延期；ctx 由 Run 拥有。
+func (s *Scheduler) scanGeneral(ctx context.Context) {
+	s.scanRecovery(ctx)
+	if ctx.Err() == nil {
+		s.scanReviewRequests(ctx)
+	}
 }
 
 // Wait 等待调度器完成，并兼容不需要超时的旧调用方。
@@ -169,22 +185,17 @@ func (s *Scheduler) WaitContext(ctx context.Context) error {
 	return nil
 }
 
-// scan 封装scan业务协调。
+// scan 保留旧直接扫描入口供兼容测试调用；生产 Run 使用独立循环。
 func (s *Scheduler) scan(ctx context.Context) {
-	s.pruneAuditEvents(ctx)
 	s.center.scanAccountTasks(ctx)
-	if // recovered、err 用于本次流程后续判断的recovered、err
-	recovered, err := s.center.store.Automation.RecoverDefinitelyUnsentReviewRuns(ctx); err != nil {
-		s.center.logger.Warn("恢复历史求评价未发送任务失败", "err", err)
-	} else if recovered > 0 {
-		s.center.logger.Info("已恢复历史求评价未发送任务，等待安全重试", "count", recovered)
-	}
-	// recoveryErr 汇总恢复运行状态收口失败，避免数据库写错误只记录日志后丢失。
-	recoveryErr := s.runRecoveryTasks(ctx)
-	if recoveryErr != nil {
-		// 单独记录恢复任务状态收口错误，延迟任务由秒级扫描函数独立记录。
-		s.center.logger.Error("自动化恢复任务状态收口失败", "err", recoveryErr)
-	}
+	s.scanRecovery(ctx)
+	s.scanReviewRequests(ctx)
+}
+
+// scanReviewRequests 只处理求评价；每账号每轮最多两次实际执行或延期，幂等跳过不消耗额度。
+func (s *Scheduler) scanReviewRequests(ctx context.Context) {
+	// attempts 统计账号本轮实际求评次数；blocked 保存已遇平台阻断的账号。
+	attempts, blocked := map[string]int{}, map[string]bool{}
 	// 逐页执行，避免把所有到期订单一次性装入内存。稳定 ID 游标确保本轮有界。
 	afterOrderID := ""
 	// waitingForWS 按账号累加本轮因实时连接未就绪而跳过的求评价订单数。
@@ -198,6 +209,12 @@ func (s *Scheduler) scan(ctx context.Context) {
 		}
 		// order 表示当前遍历过程中的订单
 		for _, order := range orders {
+			if ctx.Err() != nil {
+				return
+			}
+			if attempts[order.CookieID] >= 2 || blocked[order.CookieID] {
+				continue
+			}
 			// allowed、allowErr 用于本次流程后续判断的allowed、allowErr
 			allowed, allowErr := s.center.accountAutomationAllowed(ctx, order.CookieID)
 			if allowErr != nil {
@@ -222,6 +239,9 @@ func (s *Scheduler) scan(ctx context.Context) {
 			}
 			// rule 表示当前遍历过程中的规则
 			for _, rule := range rules {
+				if attempts[order.CookieID] >= 2 || blocked[order.CookieID] {
+					break
+				}
 				if !reviewRequestRuleDue(order, rule) {
 					continue
 				}
@@ -232,6 +252,12 @@ func (s *Scheduler) scan(ctx context.Context) {
 						"order_id": order.OrderID, "attempt": order.ReviewRequestCount + 1}}
 				// execution、executeErr 区分本次真实执行与幂等跳过；历史成功记录不能冒充本轮发送成功。
 				execution, executeErr := s.center.runs.executeRuleWithResult(ctx, task, rule)
+				if execution.Status != ruleExecutionSkipped {
+					attempts[order.CookieID]++
+				}
+				if isPlatformBlockErr(executeErr) {
+					blocked[order.CookieID] = true
+				}
 				// logFields 只携带无凭证的关联标识；attempt 为业务提醒轮次，sent_count 为动作累计数。
 				logFields := []any{"account", order.CookieID, "order_id", order.OrderID, "rule_id", rule.ID,
 					"run_id", execution.RunID, "attempt", order.ReviewRequestCount + 1, "outcome", execution.Status}
@@ -252,7 +278,26 @@ func (s *Scheduler) scan(ctx context.Context) {
 		}
 		afterOrderID = orders[len(orders)-1].OrderID
 	}
-	// pendingCtx 为两条待发货扫描共享的单轮预算；任一慢任务达到预算都会把后续工作留给下一轮。
+	// accountID 与 count 是本轮因 WebSocket 未就绪而等待的账号及订单数。
+	for accountID, count := range waitingForWS {
+		s.center.logger.Debug("账号 WebSocket 尚未就绪，求评价任务等待下次扫描", "account", accountID, "orders", count)
+	}
+}
+
+// scanRecovery 保留历史未发送求评恢复、运行恢复和付款兜底；付款两条扫描仍共享 30 秒及 20 任务。
+func (s *Scheduler) scanRecovery(ctx context.Context) {
+	s.pruneAuditEvents(ctx)
+	// recovered 与 err 是本地历史未发送求评运行恢复数量及查询错误，不产生平台调用。
+	if recovered, err := s.center.store.Automation.RecoverDefinitelyUnsentReviewRuns(ctx); err != nil {
+		s.center.logger.Warn("恢复历史求评价未发送任务失败", "err", err)
+	} else if recovered > 0 {
+		s.center.logger.Info("已恢复历史求评价未发送任务，等待安全重试", "count", recovered)
+	}
+	// recoveryErr 保留运行恢复收口失败，不影响独立求评和账号循环。
+	if recoveryErr := s.runRecoveryTasks(ctx); recoveryErr != nil {
+		s.center.logger.Error("自动化恢复任务状态收口失败", "err", recoveryErr)
+	}
+	// pendingCtx 与 pendingCancel 给两条付款扫描提供共享预算和释放责任。
 	pendingCtx, pendingCancel := context.WithTimeout(ctx, s.pendingShipScanBudgetValue())
 	// pendingTasksLeft 保存两条待发货扫描共享的单轮任务额度，避免两条扫描合计突破上限。
 	pendingTasksLeft := s.pendingShipScanMaxTasksValue()
@@ -261,10 +306,6 @@ func (s *Scheduler) scan(ctx context.Context) {
 	// 待发货续跑扫描：运行已经产生但未做完（例如消息动作结果不确定后被隔离），需从检查点继续。
 	s.scanPendingShipResumesWithContextAndLimit(pendingCtx, pendingTasksLeft)
 	pendingCancel()
-	// accountID、count 表示当前遍历过程中的账号ID、count
-	for accountID, count := range waitingForWS {
-		s.center.logger.Debug("账号 WebSocket 尚未就绪，求评价任务等待下次扫描", "account", accountID, "orders", count)
-	}
 }
 
 // scanPendingShipResumes 兜底续跑「有运行但剩余动作全部为幂等状态动作」的待发货订单。

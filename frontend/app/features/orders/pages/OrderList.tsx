@@ -4,6 +4,8 @@ import { createPortal } from 'react-dom';
 import { formatLocalDateTime } from '../../../../dateTime';
 import type { OrderStatus } from '../api';
 import { DeliveredCardsSection } from '../components/DeliveredCardsSection';
+import { OrderDetailActionsSection } from '../components/OrderDetailActionsSection';
+import { OrderSyncFeedback } from '../components/OrderSyncFeedback';
 import { OrderFilterBar } from '../components/OrderFilterBar';
 import { useOrderQuery } from '../hooks';
 import { useOrderActions } from '../orderActions';
@@ -46,7 +48,7 @@ const OrderList: React.FC = () => {
   // orderQuery 负责订单查询、筛选、分页和展示辅助数据。
   const orderQuery = useOrderQuery();
   // { 解构得到当前 Hook 返回的状态和操作函数。
-  const { orders, accounts, filter, setFilter, accountFilter, setAccountFilter, searchText, setSearchText, page, setPage, totalPages, loading, loadOrders, accountName, accountNickname, getItemNameById } = orderQuery;
+  const { orders, accounts, filter, setFilter, accountFilter, setAccountFilter, searchText, setSearchText, page, setPage, totalPages, loading, loadOrders, refreshOrders, listNotice, accountName, accountNickname, getItemNameById } = orderQuery;
   // orderActions 集中管理订单动作、弹窗状态和异步结果。
   const orderActions = useOrderActions({ orders, page, accountFilter, filter, searchText, setPage, loadOrders });
   // actionState 解构得到页面动作协调器的状态和操作函数。
@@ -61,6 +63,11 @@ const OrderList: React.FC = () => {
     syncingOrderId,
     syncNotice,
     setSyncNotice,
+    syncStage,
+    syncLoading,
+    syncJobId,
+    syncChecking,
+    checkSyncStatus,
     deletingOrderId,
     handleSync,
     handleShip,
@@ -98,18 +105,22 @@ const OrderList: React.FC = () => {
     <div className="min-w-0 space-y-8 animate-fade-in">
       <PageHeader title="订单中心" description="查看所有闲鱼交易记录与状态。">
         <div className="flex items-center gap-3">
-            <button onClick={loadOrders} className="p-3 rounded-2xl bg-white border border-gray-100 text-gray-600 hover:bg-gray-50 hover:text-black transition-colors shadow-sm">
-                <RefreshCw className={`w-5 h-5 ${loading ? 'animate-spin' : ''}`} />
+            <button type="button" onClick={refreshOrders} disabled={loading} aria-label="刷新当前列表" title="刷新当前列表：只读取本地订单，不向闲鱼发起同步" className="flex items-center gap-2 p-3 rounded-2xl bg-white border border-gray-100 text-gray-600 hover:bg-gray-50 hover:text-black transition-colors shadow-sm disabled:opacity-50">
+                <RefreshCw aria-hidden="true" className={`w-5 h-5 ${loading ? 'animate-spin motion-reduce:animate-none' : ''}`} />
+                <span className="text-sm font-bold">{loading ? '读取中…' : '刷新列表'}</span>
             </button>
-            <button onClick={handleSync} className="ios-btn-primary px-6 py-3 rounded-2xl font-bold shadow-lg shadow-blue-200 text-sm flex items-center gap-2">
-                <Truck className="w-5 h-5" />
-                一键同步订单
+            <button type="button" onClick={handleSync} disabled={syncLoading || syncStage === 'background'} title="从闲鱼同步订单到本地：后台按账号间隔处理，请等待任务完成" className="ios-btn-primary px-6 py-3 rounded-2xl font-bold shadow-lg shadow-blue-200 text-sm flex items-center gap-2 disabled:opacity-50">
+                {syncLoading || syncStage === 'background' ? <RefreshCw aria-hidden="true" className="w-5 h-5 animate-spin motion-reduce:animate-none" /> : <Truck aria-hidden="true" className="w-5 h-5" />}
+                {syncLoading ? '后台同步中…' : syncStage === 'background' ? '后台任务未完成' : '从闲鱼同步'}
             </button>
         </div>
       </PageHeader>
+      <p className="text-xs text-gray-500">刷新列表只读取本地数据；从闲鱼同步会创建后台任务，受平台请求间隔限制可能需要等待。</p>
+      {listNotice && <div role="status" className="rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 text-sm text-gray-700">{listNotice}</div>}
+      <OrderSyncFeedback stage={syncStage} notice={syncNotice} jobId={syncJobId} checking={syncChecking} onCheck={checkSyncStatus} />
 
       {/* 同步与强制获取提示条：让用户看到限流等待原因，而不是按钮长时间无说明地转圈。 */}
-      {syncNotice && (
+      {syncNotice && syncStage === 'idle' && (
         <div className="flex items-start justify-between gap-3 rounded-xl border border-blue-100 bg-blue-50 px-4 py-3 text-sm font-medium text-blue-800">
           <span className="whitespace-pre-line">{syncNotice}</span>
           <button
@@ -398,6 +409,7 @@ const OrderList: React.FC = () => {
 
               {/* 已发卡密：按订单号 key 挂载，切换订单会取消旧请求并清空明文 */}
               <DeliveredCardsSection key={selectedOrder.order_id} orderId={selectedOrder.order_id} />
+              <OrderDetailActionsSection key={`actions:${selectedOrder.order_id}`} orderId={selectedOrder.order_id} accounts={accounts} accountName={accountNickname} />
             </div>
 
             <div className="modal-footer">

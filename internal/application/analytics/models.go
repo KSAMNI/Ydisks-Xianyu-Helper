@@ -187,6 +187,12 @@ type ItemStats struct {
 // 口径：销售额含已发货与已完成订单；已收货款仅含已完成订单；退货货款仅含已取消订单（用户确认已取消即已退款）。
 // 三项分列展示，互不抵扣；订单按创建时间归入统计区间。
 type SalesStats struct {
+	// TotalCostCents 是计入销售额的有效订单已售卡密成本快照合计，历史零值表示未设置成本。
+	TotalCostCents int64
+	// GrossProfitCents 是销售额整数分减总成本，不抵扣退货货款。
+	GrossProfitCents int64
+	// CostedOrders 是具有正成本已售快照的销售订单数。
+	CostedOrders int
 	// SalesAmount 是销售额合计（元），包含已发货与已完成订单的金额。
 	SalesAmount float64
 	// SalesOrders 是计入销售额的订单数。
@@ -293,4 +299,6 @@ type SalesDailyRecord struct {
 	Status string
 	// CreatedAt 是数据库中的订单创建时间文本。
 	CreatedAt string
+	// CostCents 是按用户、账号与订单关联的已售台账成本合计，不含 reserved 记录。
+	CostCents int64
 }

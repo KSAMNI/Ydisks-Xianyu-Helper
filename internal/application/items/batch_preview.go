@@ -347,8 +347,8 @@ func (service *BatchPreviewService) validateAutomation(ctx context.Context, user
 	validateCards(config.PaidDelivery, "付款发货")
 	validateCards(config.ReviewGift, "评价赠品")
 	if config.ReviewRequest.Enabled {
-		if config.ReviewRequest.AfterShippedHours <= 0 {
-			errorsFound = append(errorsFound, "求评价等待小时必须大于 0")
+		if config.ReviewRequest.AfterShippedHours < 0 {
+			errorsFound = append(errorsFound, "求评价等待小时必须为非负整数")
 		}
 		if strings.TrimSpace(config.ReviewRequest.Message) == "" {
 			errorsFound = append(errorsFound, "求评价文案不能为空")

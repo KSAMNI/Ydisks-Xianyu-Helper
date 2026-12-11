@@ -19,6 +19,10 @@ type ServiceSet struct {
 	Refresh *RefreshService
 	// RefreshJobs 负责订单刷新后台任务的持久化操作。
 	RefreshJobs RefreshJobRepository
+	// OwnershipApprovals 记录同用户真实卖家改挂的明确人工确认。
+	OwnershipApprovals *OwnershipApprovalService
+	// ReviewGift 使用既有评价运行幂等键补发赠品。
+	ReviewGift *ReviewGiftService
 }
 
 // NewServiceSet 使用应用层 Port 构造完整订单服务集合。
@@ -32,5 +36,17 @@ func NewServiceSet(repository Repository, refreshRepository RefreshRepository, m
 		ManualShip:  NewManualShipService(repository, manualRuntime),
 		Refresh:     NewRefreshService(refreshRepository, refreshRuntime, detailChunkSize),
 		RefreshJobs: refreshJobs,
+	}
+}
+
+// NewServiceSetWithActions 在既有订单服务上以 constructor 输入固定审批与赠品依赖；返回完整服务集合，不启动任务。
+// repository、refreshRepository 与两类 runtime 分别保留基础查询、同步和发送职责；refreshJobs/detailChunkSize 控制刷新生命周期。
+// approvalRepository、giftRepository、giftRuntime 是人工动作的窄端口，生产必须在构造前装配完成。
+func NewServiceSetWithActions(repository Repository, refreshRepository RefreshRepository, manualRuntime ManualShipRuntime, refreshRuntime RefreshRuntime, refreshJobs RefreshJobRepository, detailChunkSize int, approvalRepository OwnershipApprovalRepository, giftRepository ReviewGiftRepository, giftRuntime ReviewGiftRuntime) *ServiceSet {
+	return &ServiceSet{
+		List: NewListService(repository), Detail: NewDetailService(repository), Delete: NewDeleteService(repository),
+		Update: NewUpdateService(repository), Import: NewImportService(repository), ManualShip: NewManualShipService(repository, manualRuntime),
+		Refresh: NewRefreshService(refreshRepository, refreshRuntime, detailChunkSize), RefreshJobs: refreshJobs,
+		OwnershipApprovals: NewOwnershipApprovalService(approvalRepository), ReviewGift: NewReviewGiftService(giftRepository, giftRuntime),
 	}
 }

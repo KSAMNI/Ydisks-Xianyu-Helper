@@ -17,6 +17,12 @@ export interface SalesDailyItem {
 
 /** 销售统计页面的 UI 模型，三项指标分列展示、互不抵扣。 */
 export interface SalesStatsModel {
+  /** 已售卡密成本快照总额，单位分；历史零值表示未设置成本。 */
+  totalCostCents?: number;
+  /** 销售额减成本，单位分，可为负，不抵扣退货货款。 */
+  grossProfitCents?: number;
+  /** 具有正成本已售快照的销售订单数。 */
+  costedOrders?: number;
   /** 销售额合计（元），含已发货与已完成订单。 */
   salesAmount: number;
   /** 计入销售额的订单数。 */
@@ -44,6 +50,9 @@ export const getSalesStats = async (
     signal,
   }), options);
   return {
+    totalCostCents: data.total_cost_cents,
+    grossProfitCents: data.gross_profit_cents,
+    costedOrders: data.costed_orders,
     salesAmount: data.sales_amount,
     salesOrders: data.sales_orders,
     receivedAmount: data.received_amount,

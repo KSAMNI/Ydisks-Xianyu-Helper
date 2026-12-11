@@ -62,6 +62,18 @@ const AccountAutomationModal: React.FC<Props> = ({ account, onClose, onSaved }) 
             </div>
           </section>
 
+          <section className="rounded-2xl border border-rose-100 bg-rose-50 p-5">
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <h4 className="font-black text-slate-900">自动求小红花</h4>
+                <p className="mt-1 text-xs leading-5 text-slate-500">默认关闭。仅处理本地确认收货 72 小时内订单，每轮最多 5 单，每单成功一次；结果不确定时停止重发并通知人工核对。</p>
+              </div>
+              <Toggle checked={form.auto_flower_enabled === true}
+                onChange={/* 用户切换求花开关；current 是当前账号草稿，函数式更新不覆盖其他任务配置。 */ () => setForm(/* current 保留本账号其他设置。 */ current => ({ ...current, auto_flower_enabled: !current.auto_flower_enabled }))}
+                label="自动求小红花" />
+            </div>
+          </section>
+
           <section className="rounded-2xl border border-slate-200 bg-white p-5">
             <div className="flex items-start gap-4">
               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-600"><Sparkles className="h-5 w-5" /></div>

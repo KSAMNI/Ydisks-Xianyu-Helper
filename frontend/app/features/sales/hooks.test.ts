@@ -2,6 +2,7 @@
 import { act, renderHook } from '@testing-library/react';
 import React from 'react';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { formatLocalDate } from '../../../dateRange';
 import { getSalesStats } from './api';
 import { useSalesStats } from './hooks';
 
@@ -13,8 +14,8 @@ vi.mock('./api', () => ({
 const statsMock = vi.mocked(getSalesStats);
 // SalesRangeProps 是范围切换测试使用的 Hook 输入参数。
 type SalesRangeProps = {
-  /** range 是当前预设时间范围，测试在 7 天与 30 天之间切换。 */
-  range: '7days' | '30days' | 'custom';
+  /** range 是当前快捷时间范围，测试在 7 天、30 天、本周、本月与自定义之间切换。 */
+  range: '7days' | '30days' | 'week' | 'month' | 'custom';
   /** customStartDate 是自定义起始日期，本用例不使用。 */
   customStartDate: string;
   /** customEndDate 是自定义结束日期，本用例不使用。 */
@@ -152,4 +153,32 @@ describe('useSalesStats', /* 当前测试组验证销售统计 Hook 的成功、
     expect(hook.result.current.data?.salesOrders).toBe(4);
     hook.unmount();
   });
+
+  test('全部范围发送空日期且卸载取消请求', /* 验证不限定日期的请求与取消信号。 */ async () => {
+    // hook 保存全部范围的统计状态。
+    const hook = renderHook(/* 创建不限日期范围的 Hook。 */ () => useSalesStats({ range: 'all', customStartDate: '', customEndDate: '' }));
+    await waitInitialLoad();
+    expect(statsMock.mock.calls[0][0]).toEqual({start_date:'',end_date:''});
+    // signal 保存由 Hook 拥有并在卸载时取消的请求控制信号。
+    const signal = statsMock.mock.calls[0][1]?.signal;
+    hook.unmount(); expect(signal?.aborted).toBe(true);
+  });
+
+  test('本周与本月范围从本地周一和月初开始到今天', /* 当前回调验证新增快捷范围的请求日期。 */ async () => {
+    // requestNow 是本周期望日期的计算基准，取自与 Hook 相同的真实本地时间。
+    const requestNow = new Date();
+    // expectedWeekStart 是按本地日历独立推算的本周周一，避免与实现共用同一逻辑。
+    const expectedWeekStart = new Date(requestNow.getFullYear(), requestNow.getMonth(), requestNow.getDate(), 12);
+    expectedWeekStart.setDate(expectedWeekStart.getDate() - ((expectedWeekStart.getDay() + 6) % 7));
+    // hook 保存销售统计 Hook 的当前测试状态；回调透传 props 以支持范围切换。
+    const hook = renderHook(
+      /* hookFactory 按传入范围创建销售统计 Hook 测试实例。 */ (props: SalesRangeProps) => useSalesStats(props),
+      { initialProps: { range: 'week', customStartDate: '', customEndDate: '' } as SalesRangeProps },
+    );
+    await waitInitialLoad();
+    expect(statsMock.mock.calls[0][0]).toEqual({ start_date: formatLocalDate(expectedWeekStart), end_date: formatLocalDate(requestNow) });
+    await act(/* monthSwitchAction 切换到本月并等待新请求完成。 */ async () => { hook.rerender({ range: 'month', customStartDate: '', customEndDate: '' }); });
+    expect(statsMock.mock.calls[1][0]).toEqual({ start_date: `${requestNow.getFullYear()}-${String(requestNow.getMonth() + 1).padStart(2, '0')}-01`, end_date: formatLocalDate(requestNow) });
+    hook.unmount();
+  } /* 测试回调断言本周与本月请求的起止日期。 */);
 });

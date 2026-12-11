@@ -45,10 +45,10 @@ func TestParseReviewRuleConfig(t *testing.T) {
 	if cfg.AfterShippedHours != 72 {
 		t.Fatalf("非法 JSON 应兜底默认: %+v", cfg)
 	}
-	// 0 或负值应被忽略（保留默认）。
+	// 显式零等待生效；非法次数仍保留默认。
 	cfg = parseReviewRuleConfig(`{"after_shipped_hours":0,"max_attempts":-1}`)
-	if cfg.AfterShippedHours != 72 || cfg.MaxAttempts != 1 {
-		t.Fatalf("非正值应忽略: %+v", cfg)
+	if cfg.AfterShippedHours != 0 || cfg.MaxAttempts != 1 {
+		t.Fatalf("显式零等待必须生效，非法次数仍保留默认: %+v", cfg)
 	}
 }
 
@@ -496,8 +496,8 @@ func TestSchedulerWaitsForWebSocketBeforeCreatingRun(t *testing.T) {
 	}
 }
 
-// TestSchedulerScansMoreThanOneReviewPage 封装TestSchedulerScansMoreThanOneReview页码业务协调。
-func TestSchedulerScansMoreThanOneReviewPage(t *testing.T) {
+// TestSchedulerBoundsReviewAcrossPages 验证跨页积压不会突破每账号每轮两次求评上限，后续轮继续处理未完成订单。
+func TestSchedulerBoundsReviewAcrossPages(t *testing.T) {
 	// store、cleanup 用于本次流程后续判断的store、cleanup
 	store, cleanup := newAutomationTestStore(t)
 	defer cleanup()
@@ -526,9 +526,15 @@ func TestSchedulerScansMoreThanOneReviewPage(t *testing.T) {
 	}
 	// sender 用于本次流程后续判断的sender
 	sender := &testSender{}
-	NewScheduler(New(store, testSenderProvider{sender: sender}, nil)).scan(ctx)
-	if len(sender.texts) != 205 {
-		t.Fatalf("sent=%d want 205", len(sender.texts))
+	// scheduler 多轮复用同一调度器，成功事实保证不会重复发送给同一订单。
+	scheduler := NewScheduler(New(store, testSenderProvider{sender: sender}, nil))
+	scheduler.scan(ctx)
+	if len(sender.texts) != 2 {
+		t.Fatalf("首轮 sent=%d want 2", len(sender.texts))
+	}
+	scheduler.scan(ctx)
+	if len(sender.texts) != 4 {
+		t.Fatalf("第二轮累计 sent=%d want 4", len(sender.texts))
 	}
 }
 
@@ -598,7 +604,11 @@ func TestAutomationSchedulerUsesSecondLevelDeferredTicker(t *testing.T) {
 	// center 负责以生产路径重放持久化的延迟自动化任务。
 	center := New(store, testSenderProvider{sender: sender}, nil)
 	// deferredTask 是需要在到期后重放的订单事件，包含规则匹配和消息投递所需的非敏感字段。
-	deferredTask := Task{Source: "scheduler-test", AccountID: "cid", TriggerType: TriggerBuyerReviewed, OrderID: "ticker-order", ChatID: "chat", BuyerID: "buyer"}
+	deferredTask := Task{Source: "scheduler-test", AccountID: "cid", TriggerType: TriggerBuyerReviewed, OrderID: "ticker-order", ItemID: "ticker-item", ChatID: "chat", BuyerID: "buyer"}
+	// orderErr 建立延期来源的完整本地订单身份及合法完成阶段，保持恢复准入保护不变。
+	if orderErr := store.Orders.Upsert(ctx, deferredTask.OrderID, db.OrderUpsertOpts{CookieID: "cid", ItemID: "ticker-item", ChatID: "chat", BuyerID: "buyer", OrderStatus: "completed"}); orderErr != nil {
+		t.Fatal(orderErr)
+	}
 	// deferErr 表示初始持久化延迟动作的失败原因，写入失败时无法继续验证调度频率。
 	deferErr := center.deferTask(ctx, deferredTask, time.Now().UTC().Unix())
 	if deferErr != nil {

@@ -123,6 +123,8 @@ func (s *Scheduler) scanPendingShipDeliveriesWithContextAndLimit(ctx context.Con
 	sweepStartedAt := time.Now().UTC()
 	// blockedAccounts 记录本轮已遇到风控、会话失效或 Token 耗尽的账号，其余订单留待下一轮，不再请求平台。
 	blockedAccounts := map[string]struct{}{}
+	// seenOrders 是本轮实际候选集合，避免 Windows 时钟同刻度让离开候选的订单沿用旧等待窗口。
+	seenOrders := make(map[string]struct{})
 	for {
 		if ctx.Err() != nil {
 			s.center.logger.Warn("待发货兜底扫描达到本轮时间预算", "err", ctx.Err())
@@ -135,7 +137,7 @@ func (s *Scheduler) scanPendingShipDeliveriesWithContextAndLimit(ctx context.Con
 			return
 		}
 		if len(orders) == 0 {
-			s.pruneUnseenPendingShip(sweepStartedAt)
+			s.pruneUnseenPendingShip(sweepStartedAt, seenOrders)
 			return
 		}
 		// order 表示当前待发货候选订单。
@@ -149,6 +151,7 @@ func (s *Scheduler) scanPendingShipDeliveriesWithContextAndLimit(ctx context.Con
 				return
 			}
 			afterOrderID = order.OrderID
+			seenOrders[order.OrderID] = struct{}{}
 			// blocked 表示该订单所属账号本轮已被平台阻断，其订单不再发起请求。
 			if _, blocked := blockedAccounts[order.CookieID]; blocked {
 				continue
@@ -202,7 +205,7 @@ func (s *Scheduler) scanPendingShipDeliveriesWithContextAndLimit(ctx context.Con
 			cancel()
 		}
 		if len(orders) < pendingShipScanPageSize {
-			s.pruneUnseenPendingShip(sweepStartedAt)
+			s.pruneUnseenPendingShip(sweepStartedAt, seenOrders)
 			return
 		}
 	}
@@ -238,18 +241,24 @@ func (s *Scheduler) pendingShipSettleWindowValue() time.Duration {
 	return s.pendingShipSettleWindow
 }
 
-// pruneUnseenPendingShip 在一轮完整扫描结束后清除本轮没有再出现的订单观测记录：
-// 订单曾短暂离开候选集合（例如退款后又重新待发货）时，再次出现必须重新获得完整的实时付款事件等待窗口，而不是沿用旧的首次观测时间。
-// 提前结束的扫描（预算或任务上限）不会调用本方法，因此未扫到的订单只会多保留记录，不会被误清。
-func (s *Scheduler) pruneUnseenPendingShip(sweepStartedAt time.Time) {
+// pruneUnseenPendingShip 在完整扫描后清理 s 的缺席订单；seen 可选地提供本轮实际集合，优先于 sweepStartedAt 时钟判定。
+// 提前结束的扫描不调用此方法；兼容测试未提供集合时仍按最近观测时间清理，不能缩短现存订单等待窗口。
+func (s *Scheduler) pruneUnseenPendingShip(sweepStartedAt time.Time, seen ...map[string]struct{}) {
 	if s == nil {
 		return
 	}
 	s.pendingShipMu.Lock()
 	defer s.pendingShipMu.Unlock()
-	// orderID、item 是观测表中的订单号与记录，最近观测早于本轮起点说明本轮没有再扫到它。
+	// orderID、item 是观测表中的订单身份和最近观测；完整候选集合可消除时钟同刻度歧义。
 	for orderID, item := range s.pendingShipObserved {
-		if item.last.Before(sweepStartedAt) {
+		// unseen 标记本轮未出现的订单；兼容调用方没有候选集合时保持原时间规则。
+		unseen := item.last.Before(sweepStartedAt)
+		if len(seen) > 0 {
+			// found 表示本轮确实查询到该订单，不使用浮动墙钟推断存在性。
+			_, found := seen[0][orderID]
+			unseen = !found
+		}
+		if unseen {
 			delete(s.pendingShipObserved, orderID)
 		}
 	}

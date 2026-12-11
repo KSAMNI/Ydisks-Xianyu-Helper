@@ -66,6 +66,8 @@ export interface OrderRefreshPollOptions extends RequestControlOptions {
   pollLimit?: number;
   /** pollIntervalMs 是两次状态读取之间的等待毫秒数；默认五百毫秒。 */
   pollIntervalMs?: number;
+  /** onStatus 接收既有后台任务真实状态，仅用于界面展示，不增加轮询或平台请求。 */
+  onStatus?: (status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled', jobId: string) => void;
 }
 
 /** 订单筛选器读取非敏感账号摘要。 */
@@ -201,6 +203,7 @@ export const syncOrders = async (cookieId?: string, status?: string, options?: O
 		body: { cookie_id: cookieId, status },
     signal,
   }), options);
+  options?.onStatus?.(start.status, start.job_id);
 	// cancelOnAbort 在调用方取消轮询时通知服务端停止同一后台任务；取消命令使用独立信号，主请求已取消也能发出。
 	const cancelOnAbort = () => {
 		void cancelOrderRefreshJob(start.job_id, { timeoutMs: orderRefreshCancelTimeoutMs }).catch(/* 取消请求失败时忽略网络错误，主请求仍按取消语义结束。 */ () => undefined);
@@ -219,6 +222,7 @@ export const syncOrders = async (cookieId?: string, status?: string, options?: O
       params: { path: { job_id: start.job_id } },
       signal,
     }), options);
+    options?.onStatus?.(job.status, job.job_id);
 		if (job.status === 'succeeded' && job.result) {
 			return normalizeOrderRefreshResponse(job.result);
 		}
@@ -249,6 +253,7 @@ export const syncOrders = async (cookieId?: string, status?: string, options?: O
 	}
 	// finalJob 是前端等待预算耗尽时的最后一次终态读取；此处不取消后台任务，任务可能恰好在最后一个间隔内完成。
 	const finalJob = await readOrderRefreshJob(start.job_id, { timeoutMs: orderRefreshCancelTimeoutMs });
+  options?.onStatus?.(finalJob.status, finalJob.job_id);
 	if (finalJob.status === 'succeeded' && finalJob.result) {
 		return normalizeOrderRefreshResponse(finalJob.result);
 	}
@@ -265,6 +270,13 @@ const readOrderRefreshJob = async (jobId: string, options?: RequestControlOption
     params: { path: { job_id: jobId } },
     signal,
   }), options);
+
+/** 查询 jobId 的既有后台任务；options 控制本地查询生命周期，不重新同步平台。 */
+export const getOrderRefreshJob = async (jobId: string, options?: RequestControlOptions) => {
+  // job 是持久化任务状态；result 存在时按同一 adapter 归一缺省统计。
+  const job = await readOrderRefreshJob(jobId, options);
+  return { jobId: job.job_id, status: job.status, errorMessage: job.error_message, result: job.result ? normalizeOrderRefreshResponse(job.result) : undefined };
+};
 
 /** 将 response 任务结果转换为稳定 UI 模型；新统计在旧持久化任务中缺失时按零展示。 */
 const normalizeOrderRefreshResponse = (response: NonNullable<Awaited<ReturnType<typeof readOrderRefreshJob>>['result']>): OrderRefreshResponse => ({
@@ -302,13 +314,14 @@ const normalizeSingleRefreshResponse = (response: OrderSingleRefreshTransportRes
   forced: response.forced ?? false,
 });
 
-// manualShipOrder 手动发货订单。
-export const manualShipOrder = async (orderIds: string[], shipMode: 'status_only' | 'full_delivery'): Promise<OrderBatchResponse> => {
+/** 手动发货 orderIds 指定订单，shipMode 指定流程，confirmPriorDelivery 仅在用户二次确认既有交付后传真。 */
+export const manualShipOrder = async (orderIds: string[], shipMode: 'status_only' | 'full_delivery', confirmPriorDelivery?: boolean): Promise<OrderBatchResponse> => {
     // response 是生成契约约束的批量发货 transport DTO，随后归一化为旧 UI 模型。
     const response = await runContractRequest(/* signal 是本次批量发货请求的超时与取消控制信号。 */ signal => contractClient.POST('/api/v1/orders/manual-ship', {
       body: {
         order_ids: orderIds,
         ship_mode: shipMode,
+        confirm_prior_delivery: confirmPriorDelivery,
       },
       signal,
     }));
@@ -338,7 +351,7 @@ const normalizeOrderBatchResponse = (response: OrderBatchTransportResponse): Ord
   failed_count: response.failed_count,
   results: (response.results || []).map(/* item 是当前待归一化的批量订单结果 DTO。 */ item => ({
     ...item,
-    status: item.status === 'failed' || item.status === 'succeeded' || item.status === 'reconciliation_required' ? item.status : undefined,
+    status: item.status === 'failed' || item.status === 'succeeded' || item.status === 'reconciliation_required' || item.status === 'needs_confirmation' ? item.status : undefined,
   })),
 });
 
@@ -357,3 +370,29 @@ export const getOrderDeliveredCards = async (orderId: string, options?: RequestC
     deliveredAtMs: (item.sold_at || item.created_at) * 1000,
   }));
 };
+
+/** OwnershipApproval 是订单归属核验授权，不代表订单已改挂。 */
+export interface OwnershipApproval {
+  /** 待核验的平台订单号。 */ order_id: string;
+  /** 用户明确指定的真实卖家账号。 */ target_cookie_id: string;
+  /** 授权建立时间，Unix 秒。 */ approved_at: number;
+}
+
+/** 查询 orderId 的本地审批；options 控制弹窗生命周期，返回空表示未授权。 */
+export const getOwnershipApproval = async (orderId: string, options?: RequestControlOptions): Promise<OwnershipApproval | null> => {
+  // response 是本地审批包装，不读取平台也不返回账号凭证。
+  const response = await runContractRequest(/* signal 绑定详情弹窗读取生命周期。 */ signal => contractClient.GET('/api/v1/orders/{order_id}/ownership-approval', { params: { path: { order_id: orderId } }, signal }), options);
+  return response.approval;
+};
+
+/** 为 orderId 授权 targetCookieId 为真实卖家；此调用不直接迁移归属。 */
+export const approveOwnership = async (orderId: string, targetCookieId: string): Promise<OwnershipApproval> =>
+  runContractRequest(/* signal 限制本地授权请求等待。 */ signal => contractClient.PUT('/api/v1/orders/{order_id}/ownership-approval', { params: { path: { order_id: orderId } }, body: { target_cookie_id: targetCookieId }, signal }));
+
+/** 撤销 orderId 未执行的授权，不反向撤销已经完成的归属修复。 */
+export const revokeOwnershipApproval = async (orderId: string): Promise<OperationResponse> =>
+  runContractRequest(/* signal 限制本地撤销请求等待。 */ signal => contractClient.DELETE('/api/v1/orders/{order_id}/ownership-approval', { params: { path: { order_id: orderId } }, signal }));
+
+/** 人工补发 orderId 的评价赠品，沿用自动评价幂等键且不伪造平台评价事实。 */
+export const sendReviewGift = async (orderId: string): Promise<{ /** 本次启动的运行数量。 */ started: number; /** 是否已排队等待执行。 */ queued: boolean }> =>
+  runContractRequest(/* signal 限制提交等待，不把网络取消误认为远端动作已撤销。 */ signal => contractClient.POST('/api/v1/orders/{order_id}/review-gift', { params: { path: { order_id: orderId } }, signal }));

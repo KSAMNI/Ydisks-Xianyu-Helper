@@ -65,6 +65,24 @@ describe('useCardActions 卡密动作协调器', /* 当前回调验证卡密筛�
     vi.restoreAllMocks();
   });
 
+  test('整数分成本可编辑，小数与负数不提交，取消草稿清空成本', /* 验证成本校验和生命周期，不影响库存 CAS。 */ async () => {
+    // hook 保存当前卡密编辑状态。
+    const { hook } = createCardHook();
+    await act(/* 打开有历史成本的数据卡。 */ async () => hook.result.current.handleEdit({...cardFixture, unit_cost_cents:125}));
+    expect(hook.result.current.editForm.unit_cost_cents).toBe(125);
+    act(/* current 是当前草稿，输入小数必须保留并拒绝。 */ () => hook.result.current.setEditForm(current=>({...current,unit_cost_cents:1.5})));
+    await act(/* 保存非法小数不能发送请求。 */ async()=>hook.result.current.handleSaveEdit());
+    expect(cardActionMocks.updateCard).not.toHaveBeenCalled();
+    act(/* current 是待清零的成本草稿。 */ ()=>hook.result.current.setEditForm(current=>({...current,unit_cost_cents:0})));
+    await act(/* 显式零成本可以保存。 */ async()=>hook.result.current.handleSaveEdit());
+    expect(cardActionMocks.updateCard).toHaveBeenCalledWith(1,expect.objectContaining({unit_cost_cents:0}));
+    expect(hook.result.current.editForm).toEqual({});
+    act(/* 打开新增草稿并输入负成本。 */ ()=>hook.result.current.setAddForm(current=>({...current,name:'成本卡',content:'测试',unit_cost_cents:-1})));
+    await act(/* 新增负成本不能发送请求。 */ async()=>hook.result.current.handleAddCard());
+    expect(cardActionMocks.createCard).not.toHaveBeenCalled();
+    hook.unmount();
+  });
+
   test('图片编辑拒绝非法来源并显式提交 URL 与路径清空值', /* 当前回调验证读取本地路径和修改来源的提交语义。 */ async () => {
     // hook 是图片卡密编辑动作及刷新替身。
     const { hook } = createCardHook();
