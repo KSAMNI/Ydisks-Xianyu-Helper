@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -196,7 +197,7 @@ func TestOpenServerInfrastructureRejectsBadDatabase(t *testing.T) {
 	}
 }
 
-// TestRunServerFullLifecycleStartsAndStopsOnCancel 以真实 SQLite 和随机端口启动整套服务，取消 Context 后应干净退出，并覆盖 ensure-admin 路径。
+// TestRunServerFullLifecycleStartsAndStopsOnCancel 等待真实 HTTP 健康响应证明组件启动完成后再取消，以 SQLite 和随机端口验证 ensure-admin 与干净退出。
 func TestRunServerFullLifecycleStartsAndStopsOnCancel(t *testing.T) {
 	isolateServerEnv(t)
 	// dir 是隔离的数据目录。
@@ -211,21 +212,43 @@ func TestRunServerFullLifecycleStartsAndStopsOnCancel(t *testing.T) {
 	_ = listener.Close()
 	// ctx、cancel 控制服务运行时长。
 	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	// done 接收 runServer 的返回值。
 	done := make(chan error, 1)
+	// 服务 goroutine 拥有 done 的发送和关闭，所有失败路径都由下方清理取消并等待。
 	go func() {
 		done <- runServer(ctx, serverOptions{workDir: dir, dbPath: defaultDBPath, addr: addr, noBrowser: true, ensureAdmin: true, adminEmail: "a@example.com", adminPassword: "pw-123456", logLevel: "error"})
+		close(done)
 	}()
-	// deadline 是等待端口可连接的截止时间。
+	// 失败或超时也必须等待真实运行退出，避免数据库清理先于后台组件收束。
+	defer func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(30 * time.Second):
+			t.Error("runServer cleanup did not complete")
+		}
+	}()
+	// client 只访问本地健康接口；端口 Bind 成功还不能证明应用组件已完成启动。
+	client := &http.Client{Timeout: 200 * time.Millisecond}
+	// deadline 保留原启动等待预算，ready 必须由真实健康响应确认，不能靠睡眠推断。
 	deadline := time.Now().Add(20 * time.Second)
+	// ready 为真才进入取消断言，否则按启动未完成失败。
+	ready := false
 	for time.Now().Before(deadline) {
-		// conn、dialErr 是探测服务是否已监听的结果。
-		conn, dialErr := net.DialTimeout("tcp", addr, 200*time.Millisecond)
-		if dialErr == nil {
-			_ = conn.Close()
-			break
+		// response、requestErr 是本地健康响应和连接/响应失败，响应体由本轮请求释放。
+		response, requestErr := client.Get("http://" + addr + "/health")
+		if requestErr == nil {
+			_ = response.Body.Close()
+			if response.StatusCode == http.StatusOK {
+				ready = true
+				break
+			}
 		}
 		time.Sleep(100 * time.Millisecond)
+	}
+	if !ready {
+		t.Fatal("runServer did not become healthy before startup deadline")
 	}
 	cancel()
 	select {
