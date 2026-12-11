@@ -4,6 +4,7 @@ import (
 	"context"
 	"sort"
 	analyticsapp "xianyu-go/internal/application/analytics"
+	"xianyu-go/internal/db"
 	"xianyu-go/internal/money"
 )
 
@@ -21,7 +22,7 @@ func (r *AnalyticsRepository) amountRows(ctx context.Context, filter analyticsap
 	// where、args 保存用户隔离的查询条件；金额格式由统一整数解析器验证，避免不同方言转换差异。
 	where, args, _, _ := r.orderScope(filter, "amount")
 	// rows、queryErr 保存逐单结果集及数据库错误。
-	rows, queryErr := r.store.Analytics.QueryContext(ctx, `SELECT order_id,COALESCE(buyer_id,''),COALESCE(item_id,''),COALESCE(order_status,'unknown'),COALESCE(receiver_city,''),COALESCE(created_at,''),COALESCE(amount,'') FROM orders `+where, args...)
+	rows, queryErr := r.store.Analytics.QueryContext(ctx, amountRowsSelectSQL(r.store.Dialect)+where, args...)
 	if queryErr != nil {
 		return nil, queryErr
 	}
@@ -47,6 +48,13 @@ func (r *AnalyticsRepository) amountRows(ctx context.Context, filter analyticsap
 		result = append(result, row)
 	}
 	return result, rows.Err()
+}
+
+// amountRowsSelectSQL 返回逐单统计查询的列清单与来源表，调用方按用户范围拼接 WHERE 条件。
+// created_at 在 PostgreSQL/MySQL 上是 timestamp，必须经 orderTimeTextExpression 转成文本，
+// 否则把 timestamp 列与空字符串直接 COALESCE 会让整个统计接口返回 500（PostgreSQL 报 SQLSTATE 22007）。
+func amountRowsSelectSQL(dialect db.Dialect) string {
+	return `SELECT order_id,COALESCE(buyer_id,''),COALESCE(item_id,''),COALESCE(order_status,'unknown'),COALESCE(receiver_city,''),` + orderTimeTextExpression(dialect, "created_at") + `,COALESCE(amount,'') FROM orders `
 }
 
 // revenueAmounts 从 filter 的有效订单以整数分累计收益，最后仅为兼容应用接口转成元。

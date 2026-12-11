@@ -132,7 +132,7 @@ func (r *AnalyticsRepository) ListValidOrders(ctx context.Context, filter analyt
 	rows, err := r.store.Analytics.QueryContext(ctx, `
 		SELECT orders.order_id, COALESCE(orders.item_id,''), COALESCE(item_info.item_title,''),
 		       COALESCE(item_info.item_detail,''), COALESCE(orders.buyer_id,''), COALESCE(orders.quantity,'1'),
-		       orders.amount, COALESCE(orders.order_status,'unknown'), COALESCE(orders.cookie_id,''), orders.created_at
+		       orders.amount, COALESCE(orders.order_status,'unknown'), COALESCE(orders.cookie_id,''), `+orderTimeTextExpression(r.store.Dialect, "orders.created_at")+`
 		FROM orders LEFT JOIN item_info ON item_info.cookie_id=orders.cookie_id AND item_info.item_id=orders.item_id
 		`+where+` ORDER BY orders.created_at DESC`, args...)
 	if err != nil {
@@ -180,10 +180,7 @@ func (r *AnalyticsRepository) QuerySalesDaily(ctx context.Context, filter analyt
 	// where、args 保存订单范围，金额由应用服务统一整数解析。
 	where, args, _, _ := r.orderScope(filter, "amount")
 	// rows、err 是销售订单原始记录查询结果及错误。
-	rows, err := r.store.Analytics.QueryContext(ctx, `
-		SELECT order_id, COALESCE(amount,''), COALESCE(order_status,'unknown'), COALESCE(created_at,''),
-		COALESCE((SELECT SUM(s.cost_cents) FROM card_sale_records s WHERE s.status='sold' AND s.order_id=orders.order_id AND s.cookie_id=orders.cookie_id AND EXISTS(SELECT 1 FROM cookies c WHERE c.id=orders.cookie_id AND c.user_id=s.user_id)),0)
-		FROM orders `+where, args...)
+	rows, err := r.store.Analytics.QueryContext(ctx, salesDailySelectSQL(r.store.Dialect)+where, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -200,6 +197,16 @@ func (r *AnalyticsRepository) QuerySalesDaily(ctx context.Context, filter analyt
 		records = append(records, record)
 	}
 	return records, rows.Err()
+}
+
+// salesDailySelectSQL 返回销售统计逐单查询的列清单与来源表，调用方按用户范围拼接 WHERE 条件。
+// created_at 的物理类型随方言变化（PostgreSQL 为 timestamp），必须先经 orderTimeTextExpression 转成文本，
+// 否则把 timestamp 列与空字符串直接 COALESCE 会在 PostgreSQL 解析阶段报 SQLSTATE 22007。
+func salesDailySelectSQL(dialect db.Dialect) string {
+	return `
+		SELECT order_id, COALESCE(amount,''), COALESCE(order_status,'unknown'), ` + orderTimeTextExpression(dialect, "created_at") + `,
+		COALESCE((SELECT SUM(s.cost_cents) FROM card_sale_records s WHERE s.status='sold' AND s.order_id=orders.order_id AND s.cookie_id=orders.cookie_id AND EXISTS(SELECT 1 FROM cookies c WHERE c.id=orders.cookie_id AND c.user_id=s.user_id)),0)
+		FROM orders `
 }
 
 // orderScope 构造订单查询的用户、日期、状态和金额过滤条件。
@@ -248,6 +255,21 @@ func amountExpression(dialect db.Dialect, column string) string {
 		return `CASE WHEN ` + clean + ` REGEXP '^[0-9]+([.][0-9]+)?$' THEN CAST(` + clean + ` AS DOUBLE) END`
 	default:
 		return `CASE WHEN ` + clean + ` GLOB '[0-9]*' AND ` + clean + ` NOT GLOB '*[^0-9.]*' AND ` + clean + ` NOT GLOB '*.*.*' AND ` + clean + ` NOT LIKE '%.' THEN CAST(` + clean + ` AS REAL) END`
+	}
+}
+
+// orderTimeTextExpression 返回当前方言把订单时间列统一输出为 "2006-01-02 15:04:05" 文本的表达式。
+// 数据库会话时区固定为 UTC，因此格式化结果与 SQLite 中已存的 UTC 文本一致；
+// PostgreSQL/MySQL 的时间列是 timestamp，不能直接与空串做 COALESCE（PostgreSQL 会在解析阶段报 22007），
+// 必须先格式化成文本再兜底空串，保证应用层 parseDBTime 的解析模板在三种方言下相同。
+func orderTimeTextExpression(dialect db.Dialect, column string) string {
+	switch dialect {
+	case db.DialectPostgres:
+		return `COALESCE(TO_CHAR(` + column + `,'YYYY-MM-DD HH24:MI:SS'),'')`
+	case db.DialectMySQL:
+		return `COALESCE(DATE_FORMAT(` + column + `,'%Y-%m-%d %H:%i:%s'),'')`
+	default:
+		return `COALESCE(` + column + `,'')`
 	}
 }
 
