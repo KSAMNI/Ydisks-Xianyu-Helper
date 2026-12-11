@@ -439,16 +439,6 @@ func parseDBTime(raw string) time.Time {
 	return time.Time{}
 }
 
-// parseAmount 将 raw 的有效订单金额转换为兼容元值，异常金额返回零，仅用于旧展示边界。
-func parseAmount(raw string) float64 {
-	// cents、err 保存整数分结果与格式或上限错误。
-	cents, err := money.ParseOrderAmountCents(raw)
-	if err != nil {
-		return 0
-	}
-	return float64(cents) / 100
-}
-
 // round2 将金额按两位小数进行四舍五入。
 func round2(value float64) float64 {
 	return float64(int(value*100+0.5)) / 100

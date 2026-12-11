@@ -84,8 +84,8 @@ func TestMultiDB_DeletedAutomationRulesUpgrade(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					// err 使用历史列写入普通卡密动作，供卡密外键清理断言使用。
-					if _, err := store.DB.ExecContext(ctx, `INSERT INTO automation_rule_actions (rule_id,action_type,card_id,delivery_count,enabled,sort_order) VALUES (?,'send_card',?,1,1,1)`, ruleID, cardID); err != nil {
+					// err 使用历史列写入普通卡密动作，供卡密外键清理断言使用；message_template 与 config_json 显式写空串和空对象，因为 MySQL 旧 schema 这两列是 NOT NULL 且没有默认值。
+					if _, err := store.DB.ExecContext(ctx, `INSERT INTO automation_rule_actions (rule_id,action_type,card_id,delivery_count,message_template,config_json,enabled,sort_order) VALUES (?,'send_card',?,1,'','{}',1,1)`, ruleID, cardID); err != nil {
 						t.Fatal(err)
 					}
 					// err 保存历史模板动作插入错误，模板选择不参与此次卡密外键清理。
@@ -202,8 +202,8 @@ func TestMultiDB_DeletedAutomationRulesSharedCard(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				// err 用历史列写入引用共享卡密的发卡动作，供升级清理断言使用。
-				if _, err := store.DB.ExecContext(ctx, `INSERT INTO automation_rule_actions (rule_id,action_type,card_id,delivery_count,enabled,sort_order) VALUES (?,'send_card',?,1,1,1)`, ruleID, cardID); err != nil {
+				// err 用历史列写入引用共享卡密的发卡动作，供升级清理断言使用；message_template 与 config_json 显式写空串和空对象，因为 MySQL 旧 schema 这两列是 NOT NULL 且没有默认值。
+				if _, err := store.DB.ExecContext(ctx, `INSERT INTO automation_rule_actions (rule_id,action_type,card_id,delivery_count,message_template,config_json,enabled,sort_order) VALUES (?,'send_card',?,1,'','{}',1,1)`, ruleID, cardID); err != nil {
 					t.Fatal(err)
 				}
 				ruleIDs = append(ruleIDs, ruleID)

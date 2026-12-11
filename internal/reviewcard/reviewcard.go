@@ -41,20 +41,6 @@ const (
 	keySellerBuyer = "SELLER_RATE_BUYER"
 )
 
-// stage 是评价卡片分类结果的内部构造器输入，避免调用方直接拼装不一致字段。
-type stage struct {
-	// key 是命中的平台业务键，未命中时为空。
-	key string
-	// code 是业务键前的平台阶段码，缺失时为空。
-	code string
-	// actor 是完成评价的一方。
-	actor Actor
-	// confirm 表示该卡片是否同时代表买家确认收货。
-	confirm bool
-	// isReview 表示该卡片是否可被证明为评价类卡片。
-	isReview bool
-}
-
 // Stage 是一张评价卡片的分类结果，供自动化、聊天入库与前端展示共用。
 type Stage struct {
 	// Key 是命中的平台业务键；未命中时为空字符串。

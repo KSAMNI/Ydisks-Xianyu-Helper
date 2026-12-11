@@ -518,15 +518,6 @@ func (a *Account) notifyDialRetrying(ctx context.Context, reason string) {
 		fmt.Sprintf("账号 %s 暂时无法连接闲鱼消息服务。原因：%s。系统会持续退避重试，连接恢复后自动重新上线。", a.CookieID, reason))
 }
 
-// notifyRecoveringOffline 封装notifyRecoveringOffline业务协调。
-func (a *Account) notifyRecoveringOffline(ctx context.Context, reason string) {
-	if !a.markOfflineNotified(reason) {
-		return
-	}
-	a.alertEvent(ctx, EventAccountOffline, AlertLevelWarn, "账号已掉线，正在自动恢复",
-		fmt.Sprintf("账号 %s 出现登录凭证过期或认证掉线。原因：%s。系统会先发送本通知，再继续尝试 Go 协议续期；如仍失败则需要重新扫码登录。", a.CookieID, reason))
-}
-
 // markOfflineNotified 封装markOfflineNotified业务协调。
 func (a *Account) markOfflineNotified(reason string) bool {
 	a.runtimeMu.Lock()

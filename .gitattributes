@@ -5,3 +5,9 @@ frontend/shared/api-contract/generated/schema.ts text eol=lf
 
 # Vite按SVG原始字节生成资源哈希，固定此输入换行以保持Windows/Linux产物一致。
 frontend/assets/squircle.svg text eol=lf
+
+# public 中的直接复制文本与嵌入产物使用同一 LF 规则，避免 Windows/Linux 构建只有换行差异。
+frontend/public/*.svg text eol=lf
+frontend/public/*.js text eol=lf
+internal/webui/static/*.svg text eol=lf
+internal/webui/static/*.js text eol=lf
