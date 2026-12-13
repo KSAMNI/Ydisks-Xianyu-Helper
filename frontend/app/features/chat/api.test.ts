@@ -163,4 +163,88 @@ describe('聊天 API 适配器', /* 聊天 API 测试覆盖请求映射、响应
     getBlobMock.mockResolvedValueOnce({ type: 'image/png', size: 10 * 1024 * 1024 + 1 } as Blob);
     await expect(api.loadChatLibraryImage({ id: 11, name: 'n' })).rejects.toThrow('资源中心图片超过 10 MiB');
   });
+
+  test('消息锚点分页传递 around_message_id 并返回锚点窗口标记', /* 当前回调验证锚点模式参数透传及 has_more_after 返回字段。 */ async () => {
+    getMock.mockResolvedValueOnce({ data: { messages: [validMessage], has_more: true, has_more_after: true, anchor_message_id: 42 } });
+    // page 是按锚点读取返回的消息窗口响应。
+    const page = await api.getChatMessagePage('a', 'c', undefined, undefined, undefined, 42);
+    expect(page.has_more_after).toBe(true);
+    expect(page.anchor_message_id).toBe(42);
+    expect(getMock).toHaveBeenLastCalledWith('/api/v1/chat/messages', expect.objectContaining({
+      params: { query: { account_id: 'a', chat_id: 'c', cursor: undefined, before_id: undefined, around_message_id: 42 } },
+    }));
+    getMock.mockResolvedValueOnce({ data: { messages: [validMessage], has_more: false } });
+    expect(await api.getChatMessages('a', 'c', undefined, undefined, 42)).toEqual([validMessage]);
+  });
+
+  test('本地全量搜索与会内搜索映射参数并归一化空集合', /* 当前回调验证 searchChat 与 searchConversationMessages 的请求参数与响应兜底。 */ async () => {
+    // session 是搜索命中附带的会话摘要。
+    const session = { account_id: 'a', chat_id: 'c', peer_user_id: 'b', peer_name: '买家', buyer_note: 'VIP', last_message: 'hi', last_message_at: 10, unread_count: 0 };
+    getMock.mockResolvedValueOnce({ data: { sessions: [{ session, matched_fields: ['buyer_note'] }], messages: [{ message: validMessage, session }] } });
+    // result 是全量本地搜索返回的分组模型。
+    const result = await api.searchChat({ q: 'VIP', accountId: 'a', scope: 'all', limit: 20 });
+    expect(result.sessions).toEqual([{ session, matched_fields: ['buyer_note'] }]);
+    expect(result.messages).toEqual([{ message: validMessage, session }]);
+    expect(getMock).toHaveBeenLastCalledWith('/api/v1/chat/search', expect.objectContaining({
+      params: { query: { q: 'VIP', account_id: 'a', scope: 'all', limit: 20 } },
+    }));
+    getMock.mockResolvedValueOnce({ data: {} });
+    expect(await api.searchChat({ q: '空' })).toEqual({ sessions: [], messages: [] });
+    expect(getMock).toHaveBeenLastCalledWith('/api/v1/chat/search', expect.objectContaining({
+      params: { query: { q: '空', account_id: undefined, scope: undefined, limit: undefined } },
+    }));
+    getMock.mockResolvedValueOnce({ data: { messages: [validMessage] } });
+    expect(await api.searchConversationMessages({ accountId: 'a', chatId: 'c', q: 'hi', limit: 50 })).toEqual([validMessage]);
+    expect(getMock).toHaveBeenLastCalledWith('/api/v1/chat/messages/search', expect.objectContaining({
+      params: { query: { account_id: 'a', chat_id: 'c', q: 'hi', limit: 50 } },
+    }));
+  });
+
+  test('买家近期订单与已发卡密适配器映射字段并透传取消信号', /* 当前回调验证聊天侧独立的买家订单与卡密查询适配器。 */ async () => {
+    // controller 用于验证 AbortSignal 透传给契约请求控制选项。
+    const controller = new AbortController();
+    getMock.mockResolvedValueOnce({
+      data: {
+        success: true,
+        data: [{
+          order_id: 'ord-1', item_id: 'item-1', item_title: '月卡', item_image: 'https://img.example/1.png',
+          buyer_id: 'buyer-1', spec_name: '时长', spec_value: '30天', quantity: '1', amount: '9.90',
+          order_status: '待发货', status: 'pending_ship', cookie_id: 'acc-1', created_at: '2026-04-01T10:00:00Z',
+        }],
+      },
+    });
+    // orders 是转换后的聊天侧买家订单 UI 模型列表。
+    const orders = await api.getBuyerOrders('acc-1', 'buyer-1', controller.signal);
+    expect(orders).toEqual([{
+      orderId: 'ord-1', itemId: 'item-1', itemTitle: '月卡', itemImage: 'https://img.example/1.png',
+      buyerId: 'buyer-1', specName: '时长', specValue: '30天', quantity: '1', amount: '9.90',
+      orderStatus: '待发货', status: 'pending_ship', cookieId: 'acc-1', createdAt: '2026-04-01T10:00:00Z',
+    }]);
+    expect(getMock).toHaveBeenLastCalledWith('/api/v1/orders', expect.objectContaining({
+      params: { query: { cookie_id: 'acc-1', buyer_id: 'buyer-1', page: 1, page_size: 20 } },
+    }));
+    expect(lastOptions.value).toEqual({ signal: controller.signal });
+
+    getMock.mockResolvedValueOnce({
+      data: {
+        success: true,
+        data: [{
+          id: 11, card_id: 3, card_name: '腾讯月卡', card_type: 'data', content: 'CODE-XYZ', status: 'sold',
+          run_id: 99, cost_cents: 500, cookie_id: 'acc-1', order_id: 'ord-1', item_id: 'item-1',
+          buyer_id: 'buyer-1', buyer_name: '买家A', buyer_note: '老客', created_at: 100, sold_at: 101,
+        }],
+      },
+    });
+    // cards 是转换后的订单已发卡密记录列表。
+    const cards = await api.getBuyerOrderDeliveredCards('ord-1', controller.signal);
+    expect(cards).toEqual([{
+      id: 11, cardId: 3, cardName: '腾讯月卡', cardType: 'data', content: 'CODE-XYZ', status: 'sold',
+      runId: 99, costCents: 500, cookieId: 'acc-1', orderId: 'ord-1', itemId: 'item-1',
+      buyerId: 'buyer-1', buyerName: '买家A', buyerNote: '老客', createdAt: 100, soldAt: 101,
+    }]);
+    expect(getMock).toHaveBeenLastCalledWith('/api/v1/orders/{order_id}/delivered-cards', expect.objectContaining({
+      params: { path: { order_id: 'ord-1' } },
+    }));
+    expect(lastOptions.value).toEqual({ signal: controller.signal });
+  });
 });

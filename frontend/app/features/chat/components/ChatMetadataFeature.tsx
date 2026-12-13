@@ -55,8 +55,8 @@ const ChatMetadataFeature: React.FC<ChatMetadataFeatureProps> = ({ activeAccount
   }, [closeQuickReplyPanel, quickReplyPanelOpen]);
 
   return <>
-    {canManageBuyerNote && <div className="absolute left-40 right-[5.5rem] top-2 z-10 flex min-h-16 items-center justify-center">
-      <button type="button" onClick={/* 当前回调打开当前买家的完整备注弹窗。 */ chatMetadata.openNoteDialog} className="inline-flex w-fit max-w-full items-center gap-2 rounded-lg border border-transparent px-2.5 py-1.5 text-left text-xs font-medium leading-5 text-slate-500 transition hover:border-sky-100 hover:bg-sky-50 hover:text-sky-700" title={buyerNoteContent || '添加用户备注'}>
+    {canManageBuyerNote && <div className="pointer-events-none absolute left-40 right-[18.5rem] top-2 z-10 flex min-h-16 items-center justify-center">
+      <button type="button" onClick={/* 当前回调打开当前买家的完整备注弹窗。 */ chatMetadata.openNoteDialog} className="pointer-events-auto inline-flex w-fit max-w-full items-center gap-2 rounded-lg border border-transparent px-2.5 py-1.5 text-left text-xs font-medium leading-5 text-slate-500 transition hover:border-sky-100 hover:bg-sky-50 hover:text-sky-700" title={buyerNoteContent || '添加用户备注'}>
         <FilePenLine className="h-4 w-4 shrink-0 self-center text-slate-400" />
         <span className="min-w-0 break-words line-clamp-2">{chatMetadata.noteLoading ? '正在读取备注…' : buyerNoteContent || '添加用户备注'}</span>
       </button>

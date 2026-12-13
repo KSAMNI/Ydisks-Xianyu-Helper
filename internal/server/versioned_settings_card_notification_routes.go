@@ -38,6 +38,8 @@ func (s *Server) mountVersionedSettingsCardNotificationRoutes(r chi.Router) {
 
 		r.Get("/api/v1/cards", s.listCards)
 		r.Post("/api/v1/cards", s.createCard)
+		r.Get("/api/v1/cards/sale-records", s.listAllCardSaleRecords)
+		r.Get("/api/v1/cards/sale-records/export", s.exportAllCardSaleRecords)
 		r.Post("/api/v1/cards/test-api", s.testCardAPI)
 		r.Post("/api/v1/cards/batch", s.batchCreateCards)
 		r.Post("/api/v1/cards/{card_id}/append-data", s.appendCardData)

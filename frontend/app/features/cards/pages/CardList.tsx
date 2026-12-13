@@ -1,6 +1,7 @@
-import { ClipboardList,Copy,CreditCard,Edit,FileText,Globe,Image as ImageIcon,Package,Plus,Save,Search,SlidersHorizontal,Trash2,Upload,X } from 'lucide-react';
+import { ClipboardList,Copy,CreditCard,Edit,FileText,Globe,History,Image as ImageIcon,Package,Plus,Save,Search,SlidersHorizontal,Trash2,Upload,X } from 'lucide-react';
 import React from 'react';
 import { createPortal } from 'react-dom';
+import { clearUrlSearchParams,readUrlSearchParam } from '../../../../shared/browser/navigation';
 import { ImageSourceEditor } from '../../../../shared/components/ImageSourceEditor';
 import { Card, testCardAPI } from '../api';
 import { APIRequestBuilder } from '../components/APIRequestBuilder';
@@ -9,13 +10,14 @@ import { useCardActions } from '../cardActions';
 import { BatchCardImportModal } from '../components/BatchCardImportModal';
 import { CardIcon } from '../components/CardIcon';
 import { CardStockDialog } from '../components/CardStockDialog';
+import { GlobalCardSaleRecordsDialog } from '../components/GlobalCardSaleRecordsDialog';
 import { useCardBatchActions,useCardsData } from '../hooks';
 import { PageHeader } from '../../../../shared/ui/PageHeader';
 
 // CardList 渲染卡密列表组件。
 const CardList: React.FC = () => {
   // { 解构得到当前 Hook 返回的状态和操作函数。
-  const { cards, loadCards } = useCardsData();
+  const { cards, loading: cardsLoading, loadCards } = useCardsData();
   // cardActions 集中管理卡密编辑、新增、删除、筛选和模板动作。
   const cardActions = useCardActions({ cards, loadCards });
   // actionState 解构得到卡密页面动作协调器状态和方法。
@@ -49,11 +51,67 @@ const CardList: React.FC = () => {
   const batchState = useCardBatchActions({ dataCards, loadCards });
   // stockCard 是正在查看库存记录的卡密组；为空表示弹窗关闭，属于页面瞬时 UI 状态。
   const [stockCard, setStockCard] = React.useState<Card | null>(null);
+  // stockInitialTab 保存通过深链打开库存弹窗时指定的默认页签（如 sold）。
+  const [stockInitialTab, setStockInitialTab] = React.useState<'unsold' | 'sold' | undefined>(undefined);
+  // showGlobalSales 控制全站卡密溯源台账弹窗的打开与卸载清空。
+  const [showGlobalSales, setShowGlobalSales] = React.useState(false);
+  // pendingDeepLink 保存尚未匹配到卡密列表的 URL 深链目标，等待列表加载完成后打开对应库存弹窗。
+  const [pendingDeepLink, setPendingDeepLink] = React.useState<{ /** cardId 是待定位卡密组主键。 */ cardId: number; /** tab 是可选默认页签。 */ tab?: 'unsold' | 'sold' } | null>(null);
+
+  React.useEffect(
+    // 深链监听副作用：挂载和浏览器历史变化时消费 card_id 与 tab 参数并清理地址栏。
+    () => {
+      // consumeDeepLink 从地址栏读取卡密组定位参数并移除一次性查询键。
+      const consumeDeepLink = () => {
+        // rawCardId 是地址栏中传入的卡密组 ID 文本。
+        const rawCardId = readUrlSearchParam('card_id');
+        // rawTab 是地址栏中传入的可选页签名称。
+        const rawTab = readUrlSearchParam('tab');
+        if (!rawCardId) return;
+        // parsedId 是解析后的正整数卡密组主键。
+        const parsedId = Number(rawCardId);
+        clearUrlSearchParams(['card_id', 'tab']);
+        if (!Number.isInteger(parsedId) || parsedId <= 0) return;
+        // nextTab 是归一化后的合法弹窗页签。
+        const nextTab: 'unsold' | 'sold' | undefined = rawTab === 'sold' ? 'sold' : rawTab === 'unsold' ? 'unsold' : undefined;
+        setPendingDeepLink({ cardId: parsedId, tab: nextTab });
+      };
+      consumeDeepLink();
+      window.addEventListener('popstate', consumeDeepLink);
+      return /* 清理函数移除 popstate 监听器。 */ () => window.removeEventListener('popstate', consumeDeepLink);
+    },
+    [],
+  );
+
+  React.useEffect(
+    // 深链打开副作用：卡密列表就绪后定位目标卡密组并打开库存记录弹窗。
+    () => {
+      if (!pendingDeepLink) return;
+      // matched 是与深链 cardId 匹配的卡密组。
+      const matched = cards.find(/* candidate 是当前检查的卡密组。 */ candidate => candidate.id === pendingDeepLink.cardId);
+      if (matched) {
+        setStockInitialTab(pendingDeepLink.tab);
+        setStockCard(matched);
+        setPendingDeepLink(null);
+      } else if (!cardsLoading) {
+        setPendingDeepLink(null);
+      }
+    },
+    [cards, cardsLoading, pendingDeepLink],
+  );
 
   return (
     <div className="min-w-0 space-y-8 animate-fade-in">
       <PageHeader title="卡密库存" description="管理自动发货的卡密、链接或图片资源。">
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={/* 打开全站卡密溯源台账弹窗。 */ () => setShowGlobalSales(true)}
+            className="px-4 py-3 bg-blue-50 hover:bg-blue-100 rounded-2xl font-bold text-blue-700 flex items-center gap-2 transition-colors"
+          >
+            <History className="w-5 h-5" />
+            全局卡密溯源
+          </button>
           <button
             onClick={batchState.openBatchModal}
             className="px-4 py-3 bg-gray-100 hover:bg-gray-200 rounded-2xl font-bold text-gray-700 flex items-center gap-2 transition-colors"
@@ -197,7 +255,10 @@ const CardList: React.FC = () => {
                       <div className="flex items-center justify-end gap-0.5">
                         {(card.type === 'data' || card.type === 'api') && (
                           <button
-                            onClick={/* 打开该卡密组的库存记录弹窗。 */ () => setStockCard(card)}
+                            onClick={/* 打开该卡密组的库存记录弹窗，手动打开使用默认页签。 */ () => {
+                              setStockInitialTab(undefined);
+                              setStockCard(card);
+                            }}
                             aria-label={`查看卡密 ${card.name} 库存记录`}
                             className="rounded-lg p-1.5 text-gray-400 transition-colors hover:bg-gray-100 hover:text-black"
                             title="库存记录"
@@ -236,9 +297,26 @@ const CardList: React.FC = () => {
         )}
       </div>
 
-      {/* 库存记录弹窗：按卡密组 key 挂载，切换卡密组会重置筛选并取消旧请求 */}
-      {stockCard && <CardStockDialog key={stockCard.id} card={stockCard} onClose={/* 关闭弹窗并丢弃卡密明文。 */ () => setStockCard(null)} />}
+      {/* 库存记录弹窗：按卡密组与初始页签 key 挂载，切换卡密组会重置筛选并取消旧请求 */}
+      {stockCard && (
+        <CardStockDialog
+          key={`${stockCard.id}:${stockInitialTab ?? 'default'}`}
+          card={stockCard}
+          initialTab={stockInitialTab}
+          onClose={/* 关闭弹窗并丢弃卡密明文。 */ () => {
+            setStockCard(null);
+            setStockInitialTab(undefined);
+          }}
+        />
+      )}
 
+      {/* 全局卡密溯源台账弹窗：关闭即卸载并清空内存中的卡密明文 */}
+      {showGlobalSales && (
+        <GlobalCardSaleRecordsDialog
+          cards={cards}
+          onClose={/* 关闭全局台账弹窗并清空明文状态。 */ () => setShowGlobalSales(false)}
+        />
+      )}
       {/* 编辑卡密弹窗 - 使用 Portal */}
       {showEditModal && selectedCard && createPortal(
         <div className="modal-overlay-centered">

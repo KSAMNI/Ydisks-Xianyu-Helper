@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 // seedSaleCard 创建一个带 3 行库存的 data 卡密组并返回用户、账号和卡密组标识。
@@ -357,5 +358,176 @@ func TestMultiDB_CardSaleLedger(t *testing.T) {
 				t.Fatalf("按订单读取错误: %+v err=%v", byOrder, orderErr)
 			}
 		})
+	}
+}
+
+// TestCards_GlobalSaleRecordsFilters 验证跨卡密组台账检索的筛选、买家上下文补齐、分页与全量导出条件。
+func TestCards_GlobalSaleRecordsFilters(t *testing.T) {
+	// cleanup 是释放隔离测试数据库的清理函数，由测试在结束时调用；s 是本用例使用的隔离数据库。
+	s, cleanup := newTestDB(t)
+	defer cleanup()
+	// ctx 是测试使用的根上下文。
+	ctx := context.Background()
+	// uid、cid、cardA 是卡密组所有者、账号与第一个 data 卡密组标识。
+	uid, cid, cardA := seedSaleCard(t, s)
+	// cardB 是第二个带单位成本的 data 卡密组，用于验证跨卡密组检索与成本快照。
+	cardB, createErr := s.Cards.Create(ctx, &CardFull{Name: "组B", Type: "data", UserID: uid, Enabled: true, DataContent: "x1\nx2", UnitCostCents: 250})
+	if createErr != nil {
+		t.Fatal(createErr)
+	}
+	// 买家 b1 的两个会话昵称用于验证取最近一条非空昵称，且多会话不得造成台账行膨胀。
+	if sessionErr := s.Chats.UpsertSession(ctx, ChatSession{CookieID: cid, ChatID: "chat-old", BuyerID: "b1", BuyerName: "旧昵称", LastMessageAt: 5}); sessionErr != nil {
+		t.Fatal(sessionErr)
+	}
+	// sessionErr 保存最新昵称会话的写入错误，失败时不能验证昵称优先级。
+	if sessionErr := s.Chats.UpsertSession(ctx, ChatSession{CookieID: cid, ChatID: "chat-new", BuyerID: "b1", BuyerName: "小明同学", LastMessageAt: 90}); sessionErr != nil {
+		t.Fatal(sessionErr)
+	}
+	// noteErr 保存本地买家备注的写入错误，用于保证搜索与展示的关联来源存在。
+	if _, noteErr := s.Chats.SaveBuyerNote(ctx, ChatBuyerNote{CookieID: cid, BuyerID: "b1", Content: "老客户-月结"}); noteErr != nil {
+		t.Fatal(noteErr)
+	}
+	// emptySessionErr 保存更新但无昵称的会话写入结果，最新空昵称不得覆盖已有非空昵称。
+	if emptySessionErr := s.Chats.UpsertSession(ctx, ChatSession{CookieID: cid, ChatID: "chat-empty", BuyerID: "b1", LastMessageAt: 100}); emptySessionErr != nil {
+		t.Fatal(emptySessionErr)
+	}
+	// recA1、recA2、recB1 是三条消费台账标识，分别覆盖 sold、reserved 与第二个卡密组。
+	_, recA1, reserveErr := s.Cards.ReserveBatchData(ctx, cardA, CardSaleMeta{RunID: 11, CookieID: cid, OrderID: "o1", ItemID: "i1", BuyerID: "b1"})
+	if reserveErr != nil {
+		t.Fatal(reserveErr)
+	}
+	// recA2 是同一卡密组第二笔待核对台账。
+	_, recA2, reserve2Err := s.Cards.ReserveBatchData(ctx, cardA, CardSaleMeta{CookieID: cid, OrderID: "o2", ItemID: "i1", BuyerID: "b2"})
+	if reserve2Err != nil {
+		t.Fatal(reserve2Err)
+	}
+	// recB1 是第二个卡密组的待核对台账，必须能通过全局查询读到。
+	_, recB1, reserve3Err := s.Cards.ReserveBatchData(ctx, cardB, CardSaleMeta{CookieID: cid, OrderID: "o3", ItemID: "i2", BuyerID: "b3"})
+	if reserve3Err != nil {
+		t.Fatal(reserve3Err)
+	}
+	// markErr 保存预留记录确认售出的错误，保证状态过滤夹具正确。
+	if markErr := s.Cards.MarkSaleRecordsSold(ctx, recA1); markErr != nil {
+		t.Fatal(markErr)
+	}
+
+	// all 是跨卡密组的一页台账，CardID 为零必须不限定卡密组且按 id 倒序。
+	all, allErr := s.Cards.ListSaleRecords(ctx, CardSaleQuery{UserID: uid})
+	if allErr != nil || all.Total != 3 || len(all.Records) != 3 || all.Records[0].ID != recB1 {
+		t.Fatalf("全局台账错误: %+v err=%v", all, allErr)
+	}
+	// enriched 是第一个台账记录（买家 b1），必须带出运行标识、成本与买家上下文。
+	enriched := all.Records[2]
+	if enriched.ID != recA1 || enriched.RunID != 11 || enriched.CostCents != 0 || enriched.BuyerName != "小明同学" || enriched.BuyerNote != "老客户-月结" || enriched.CookieID != cid {
+		t.Fatalf("买家上下文补齐错误: %+v", enriched)
+	}
+	// byOrder、byOrderErr 保存按订单读取的完整溯源模型，多会话不得增加行数或丢失派生字段。
+	byOrder, byOrderErr := s.Cards.ListSaleRecordsByOrder(ctx, uid, cid, "o1")
+	if byOrderErr != nil || len(byOrder) != 1 || byOrder[0] != enriched {
+		t.Fatal("按订单读取必须保留全部溯源字段且不重复台账")
+	}
+	// singleExport、singleExportErr 保存旧单卡密组导出数据，必须共享完整字段读取逻辑。
+	singleExport, singleExportErr := s.Cards.AllSaleRecords(ctx, uid, cardA)
+	if singleExportErr != nil || len(singleExport) != 2 || singleExport[0] != enriched {
+		t.Fatal("单卡密组导出必须保留完整溯源模型")
+	}
+	// 第二个卡密组的台账必须带出单位成本快照。
+	if all.Records[0].CostCents != 250 || all.Records[0].CardName != "组B" {
+		t.Fatalf("成本快照错误: %+v", all.Records[0])
+	}
+	// 状态、订单号、买家与账号四个精确筛选取交集。
+	// filters 是表驱动的精确筛选场景，每个场景断言命中的台账标识与总数。
+	filters := []struct {
+		name  string
+		query CardSaleQuery
+		want  int64
+		first int64
+	}{
+		{"状态", CardSaleQuery{UserID: uid, Status: SaleStatusSold}, 1, recA1},
+		{"订单号", CardSaleQuery{UserID: uid, OrderID: " o3 "}, 1, recB1},
+		{"买家", CardSaleQuery{UserID: uid, BuyerID: "b2"}, 1, recA2},
+		{"账号", CardSaleQuery{UserID: uid, CookieID: cid}, 3, recB1},
+		{"卡密组", CardSaleQuery{UserID: uid, CardID: cardA}, 2, recA2},
+		{"其他账号", CardSaleQuery{UserID: uid, CookieID: "other"}, 0, 0},
+	}
+	// item 是当前遍历的精确筛选场景。
+	for _, item := range filters {
+		// page、pageErr 是当前筛选场景的分页结果与错误。
+		page, pageErr := s.Cards.ListSaleRecords(ctx, item.query)
+		if pageErr != nil || page.Total != item.want {
+			t.Fatalf("%s筛选错误: %+v err=%v", item.name, page, pageErr)
+		}
+		if item.first != 0 && page.Records[0].ID != item.first {
+			t.Fatalf("%s筛选命中错误: %+v", item.name, page.Records)
+		}
+	}
+	// 搜索覆盖卡密内容、买家昵称与买家备注，且大小写不敏感。
+	// searchCases 是表驱动的搜索场景，每个场景断言命中的台账标识。
+	searchCases := []struct {
+		search string
+		want   int64
+		first  int64
+	}{
+		{"X1", 1, recB1},
+		{"小明", 1, recA1},
+		{"老客户", 1, recA1},
+		{"O2", 1, recA2},
+		{"组B", 1, recB1},
+		{"%", 0, 0},
+	}
+	// sc 是当前遍历的搜索场景。
+	for _, sc := range searchCases {
+		// page、searchErr 是当前搜索场景的分页结果与错误。
+		page, searchErr := s.Cards.ListSaleRecords(ctx, CardSaleQuery{UserID: uid, Search: sc.search})
+		if searchErr != nil || page.Total != sc.want {
+			t.Fatalf("搜索 %q 错误: %+v err=%v", sc.search, page, searchErr)
+		}
+		if sc.first != 0 && page.Records[0].ID != sc.first {
+			t.Fatalf("搜索 %q 命中错误: %+v", sc.search, page.Records)
+		}
+	}
+	// 时间范围按售出时间（未确认时退回归账时间）过滤。
+	if page, rangeErr := s.Cards.ListSaleRecords(ctx, CardSaleQuery{UserID: uid, StartAt: 1, EndAt: 1}); rangeErr != nil || page.Total != 0 {
+		t.Fatalf("过期时间范围不得命中: %+v err=%v", page, rangeErr)
+	}
+	// page、rangeErr 保存有效时间范围的查询结果与错误，覆盖所有当前台账。
+	if page, rangeErr := s.Cards.ListSaleRecords(ctx, CardSaleQuery{UserID: uid, StartAt: 1, EndAt: time.Now().UTC().Unix() + 60}); rangeErr != nil || page.Total != 3 {
+		t.Fatalf("有效时间范围应命中全部台账: %+v err=%v", page, rangeErr)
+	}
+	// 分页与跨用户隔离。
+	if page, pageErr := s.Cards.ListSaleRecords(ctx, CardSaleQuery{UserID: uid, Limit: 1, Offset: 1}); pageErr != nil || page.Total != 3 || len(page.Records) != 1 || page.Records[0].ID != recA2 {
+		t.Fatalf("分页错误: %+v err=%v", page, pageErr)
+	}
+	// page、foreignErr 保存其他用户查询的结果与错误，验证台账所有者隔离。
+	if page, foreignErr := s.Cards.ListSaleRecords(ctx, CardSaleQuery{UserID: uid + 1}); foreignErr != nil || page.Total != 0 {
+		t.Fatalf("跨用户必须隔离: %+v err=%v", page, foreignErr)
+	}
+	// 全量导出读取同一套筛选条件，按 id 倒序且不分页。
+	exported, exportErr := s.Cards.AllSaleRecordsForExport(ctx, CardSaleQuery{UserID: uid, Search: "组B"})
+	if exportErr != nil || len(exported) != 1 || exported[0].ID != recB1 || exported[0].CostCents != 250 {
+		t.Fatalf("导出查询错误: %+v err=%v", exported, exportErr)
+	}
+	// 订单维度台账统计供手动发货识别历史交付，按账号当前归属判定。
+	// counts 是表驱动的统计场景，want 是期望的台账行数。
+	counts := []struct {
+		name    string
+		userID  int64
+		orderID string
+		want    int
+	}{
+		{"命中", uid, "o1", 1},
+		{"其他订单", uid, "o3", 1},
+		{"未知订单", uid, "missing", 0},
+		{"跨用户", uid + 1, "o1", 0},
+		{"无效用户", 0, "o1", 0},
+		{"空订单号", uid, "  ", 0},
+	}
+	// item 是当前遍历的统计场景。
+	for _, item := range counts {
+		// got、countErr 是当前场景的统计结果与错误。
+		got, countErr := s.Cards.CountOrderSaleRecords(ctx, item.userID, item.orderID)
+		if countErr != nil || got != item.want {
+			t.Fatalf("%s统计错误: got=%d want=%d err=%v", item.name, got, item.want, countErr)
+		}
 	}
 }

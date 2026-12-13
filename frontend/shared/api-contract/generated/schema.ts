@@ -4,6 +4,74 @@
  */
 
 export interface paths {
+    "/api/v1/chat/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 本地跨账号聊天搜索 */
+        get: operations["searchChat"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/chat/messages/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 本地会话内消息搜索 */
+        get: operations["searchChatConversationMessages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cards/sale-records": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 当前用户全局卡密售出台账 */
+        get: operations["listAllCardSaleRecords"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cards/sale-records/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 当前用户全局卡密售出台账 CSV 导出 */
+        get: operations["exportAllCardSaleRecords"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/account-tasks/{cid}": {
         parameters: {
             query?: never;
@@ -3069,6 +3137,15 @@ export interface components {
             order_id: string;
             item_id: string;
             buyer_id: string;
+            /** Format: int64 */
+            run_id?: number;
+            /**
+             * Format: int64
+             * @description 发出时的成本分值快照。
+             */
+            cost_cents?: number;
+            buyer_name?: string;
+            buyer_note?: string;
             /** @description 扣减库存时刻（Unix 秒）。 */
             created_at: number;
             /** @description 确认售出时刻（Unix 秒），未确认为 0。 */
@@ -3487,6 +3564,7 @@ export interface components {
             last_message: string;
             last_message_at: number;
             unread_count: number;
+            buyer_note?: string;
         };
         ChatMessage: {
             id: number;
@@ -3522,6 +3600,24 @@ export interface components {
             has_more: boolean;
             next_cursor?: number;
             session?: components["schemas"]["ChatSession"];
+            has_more_after?: boolean;
+            /** Format: int64 */
+            anchor_message_id?: number;
+        };
+        ChatSessionSearchHit: {
+            session: components["schemas"]["ChatSession"];
+            matched_fields: string[];
+        };
+        ChatMessageSearchHit: {
+            message: components["schemas"]["ChatMessage"];
+            session: components["schemas"]["ChatSession"];
+        };
+        ChatSearchResponse: {
+            sessions: components["schemas"]["ChatSessionSearchHit"][];
+            messages: components["schemas"]["ChatMessageSearchHit"][];
+        };
+        ChatConversationSearchResponse: {
+            messages: components["schemas"]["ChatMessage"][];
         };
         ChatMessageEnvelope: {
             message: components["schemas"]["ChatMessage"];
@@ -4147,6 +4243,324 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    searchChat: {
+        parameters: {
+            query: {
+                q: string;
+                account_id?: string;
+                scope?: "all" | "sessions" | "messages";
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 本地搜索结果，空集合为数组 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatSearchResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    searchChatConversationMessages: {
+        parameters: {
+            query: {
+                account_id: string;
+                chat_id: string;
+                q: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 本地消息命中，空集合为数组 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatConversationSearchResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    listAllCardSaleRecords: {
+        parameters: {
+            query?: {
+                card_id?: number;
+                account_id?: string;
+                status?: "reserved" | "sold";
+                order_id?: string;
+                buyer_id?: string;
+                /** @description 卡密内容、订单、商品、买家昵称与备注的本地检索。 */
+                search?: string;
+                /** @description Unix 秒。 */
+                start_at?: number;
+                /** @description Unix 秒。 */
+                end_at?: number;
+                page?: number;
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 用户隔离的售出台账分页 */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CardSaleRecordListResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    exportAllCardSaleRecords: {
+        parameters: {
+            query?: {
+                card_id?: number;
+                account_id?: string;
+                status?: "reserved" | "sold";
+                order_id?: string;
+                buyer_id?: string;
+                /** @description 卡密内容、订单、商品、买家昵称与备注的本地检索。 */
+                search?: string;
+                /** @description Unix 秒。 */
+                start_at?: number;
+                /** @description Unix 秒。 */
+                end_at?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description UTF-8 BOM CSV，包含已发卡密明文，仅所属用户可读 */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    /** @description attachment 与编码后的文件名。 */
+                    "Content-Disposition"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            /** @description 统一错误响应 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     getApiV1AccountTasksBycid: {
         parameters: {
             query?: never;
@@ -8790,6 +9204,8 @@ export interface operations {
             query: {
                 account_id: string;
                 chat_id: string;
+                /** @description 本地消息主键锚点；只读取本地窗口，不刷新平台或补全身份。 */
+                around_message_id?: number;
                 cursor?: number;
                 before_id?: number;
                 limit?: number;
@@ -12877,7 +13293,10 @@ export interface operations {
         parameters: {
             query?: {
                 cookie_id?: string;
+                /** @description 精确筛选买家平台标识。 */
+                buyer_id?: string;
                 status?: string;
+                /** @description 支持订单、商品、已发卡密内容和买家备注检索。 */
                 search?: string;
                 page?: number;
                 page_size?: number;

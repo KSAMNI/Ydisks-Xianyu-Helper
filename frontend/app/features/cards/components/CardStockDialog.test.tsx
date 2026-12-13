@@ -2,37 +2,36 @@
 import { cleanup,fireEvent,render,screen,waitFor } from '@testing-library/react';
 import { afterEach,beforeEach,describe,expect,test,vi } from 'vitest';
 import { downloadBlob } from '../../../../shared/browser/download';
+import { navigateToAppRoute } from '../../../../shared/browser/navigation';
 import { exportCard,getCardSaleRecords } from '../api';
 import type { Card,CardSalePage } from '../models';
 import { CardStockDialog } from './CardStockDialog';
-
 vi.mock('../api', /* stockApiMockFactory 提供库存记录弹窗的确定性 API 替身。 */ () => ({
   getCardSaleRecords: vi.fn(),
   exportCard: vi.fn(),
 }));
 vi.mock('../../../../shared/browser/download', /* downloadMockFactory 屏蔽真实浏览器下载。 */ () => ({ downloadBlob: vi.fn() }));
-
+vi.mock('../../../../shared/browser/navigation', /* navMockFactory 记录库存记录行触发的无刷新跨页跳转。 */ () => ({ navigateToAppRoute: vi.fn() }));
 // listMock 是售出记录查询替身，exportMock 是导出请求替身，downloadMock 记录浏览器下载。
 const listMock = vi.mocked(getCardSaleRecords);
 // exportMock 是被模拟的导出接口，用于断言导出范围与失败路径。
 const exportMock = vi.mocked(exportCard);
 const downloadMock = vi.mocked(downloadBlob);
-
+// navigateMock 记录售出记录行触发的跨页跳转参数。
+const navigateMock = vi.mocked(navigateToAppRoute);
 // dataCard 是带 3 条未售库存、已售 2 条的 data 卡密组。
 const dataCard: Card = { id: 5, name: '批量组', type: 'data', enabled: true, data_content: 'K1\r\n\r\nK2\nK3', sold_count: 2 };
 // apiCard 是只有售出历史的 API 卡密组。
 const apiCard: Card = { id: 6, name: '接口组', type: 'api', enabled: true, sold_count: 1 };
-
 // pageWith 构造包含已售与待核对两条记录的一页结果。
 const pageWith = (totalPages = 1): CardSalePage => ({
   records: [
-    { id: 2, content: 'SOLD-1', status: 'sold', cardName: '批量组', cookieId: 'acc1', orderId: 'order-1', itemId: 'i1', buyerId: 'b1', soldAtMs: 1_700_000_000_000 },
-    { id: 1, content: 'PENDING-1', status: 'reserved', cardName: '批量组', cookieId: 'acc1', orderId: 'order-2', itemId: 'i2', buyerId: 'b2', soldAtMs: 0 },
+    { id: 2, cardId: 5, content: 'SOLD-1', status: 'sold', cardName: '批量组', cookieId: 'acc1', orderId: 'order-1', itemId: 'i1', buyerId: 'b1', runId: 42, costCents: 1250, buyerName: '张三', buyerNote: 'VIP买家', soldAtMs: 1_700_000_000_000 },
+    { id: 1, cardId: 5, content: 'PENDING-1', status: 'reserved', cardName: '批量组', cookieId: 'acc1', orderId: 'order-2', itemId: 'i2', buyerId: 'b2', runId: 0, costCents: 0, buyerName: '', buyerNote: '', soldAtMs: 0 },
   ],
   total: 2,
   totalPages,
 });
-
 describe('CardStockDialog', /* 当前回调验证库存记录弹窗的页签、导出、筛选和分页。 */ () => {
   beforeEach(/* 重置替身。 */ () => {
     vi.clearAllMocks();
@@ -118,5 +117,28 @@ describe('CardStockDialog', /* 当前回调验证库存记录弹窗的页签、�
     expect(downloadMock).not.toHaveBeenCalled();
     fireEvent.click(screen.getByLabelText('关闭库存记录'));
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  // 用例：支持 initialTab=sold 默认进入已售页签，展示成本/买家信息/运行编号并支持三向无刷新跳转。
+  test('支持 initialTab=sold 并提供成本、买家信息及订单/聊天/日志三向跳转', /* 验证售出记录行的新增字段展示与跨页导航。 */ async () => {
+    // onClose 记录跳转前关闭弹窗回调。
+    const onClose = vi.fn();
+    render(<CardStockDialog card={dataCard} initialTab="sold" onClose={onClose} />);
+    expect(screen.getByRole('tab', { name: '已售 2' }).getAttribute('aria-selected')).toBe('true');
+    await waitFor(/* 等待售出记录加载。 */ () => expect(screen.getByText('SOLD-1')).toBeTruthy());
+    expect(screen.getByText('¥12.50')).toBeTruthy();
+    expect(screen.getByText('张三')).toBeTruthy();
+    expect(screen.getByText('VIP买家')).toBeTruthy();
+    expect(screen.getByText('b1')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'order-1' }));
+    expect(navigateMock).toHaveBeenLastCalledWith('/app/orders', { order_id: 'order-1', search: 'order-1' });
+
+    fireEvent.click(screen.getByRole('button', { name: '张三' }));
+    expect(navigateMock).toHaveBeenLastCalledWith('/app/chat', { account_id: 'acc1', buyer_id: 'b1' });
+
+    fireEvent.click(screen.getByRole('button', { name: '#42' }));
+    expect(navigateMock).toHaveBeenLastCalledWith('/app/rules', { tab: 'logs', order_id: 'order-1', run_id: 42 });
+    expect(onClose).toHaveBeenCalledTimes(3);
   });
 });

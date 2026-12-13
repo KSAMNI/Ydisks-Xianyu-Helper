@@ -15,6 +15,12 @@ import (
 
 // cardSaleRecordResponse 是卡密售出记录的具名响应 DTO；content 为已发出的卡密明文，仅所属用户可读。
 type cardSaleRecordResponse struct {
+	// RunID 是发卡所属自动化运行，CostCents 是发出时的成本分值快照。
+	RunID     int64 `json:"run_id"`
+	CostCents int64 `json:"cost_cents"`
+	// BuyerName 与 BuyerNote 是本地买家昵称和当前用户备注。
+	BuyerName string `json:"buyer_name"`
+	BuyerNote string `json:"buyer_note"`
 	// ID 是售出记录标识。
 	ID int64 `json:"id"`
 	// CardID 是售出时的卡密组标识。
@@ -64,6 +70,7 @@ func newCardSaleRecordResponses(records []cardsapp.SaleRecord) []cardSaleRecordR
 	result := make([]cardSaleRecordResponse, 0, len(records))
 	for /* record 是当前待转换的售出记录 */ _, record := range records {
 		result = append(result, cardSaleRecordResponse{
+			RunID: record.RunID, CostCents: record.CostCents, BuyerName: record.BuyerName, BuyerNote: record.BuyerNote,
 			ID: record.ID, CardID: record.CardID, CardName: record.CardName, CardType: record.CardType, Content: record.Content,
 			Status: record.Status, CookieID: record.CookieID, OrderID: record.OrderID, ItemID: record.ItemID,
 			BuyerID: record.BuyerID, CreatedAt: record.CreatedAt, SoldAt: record.SoldAt,
@@ -90,6 +97,7 @@ func writeCardSaleError(w http.ResponseWriter, err error, fallback string) {
 
 // listCardSaleRecords 分页返回卡密组的售出记录，支持按状态筛选和按订单号/卡密内容搜索。
 func (s *Server) listCardSaleRecords(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	// sess 保存认证中间件注入的当前用户会话。
 	sess := auth.SessionFromContext(r.Context())
 	// cardID、parseErr 保存路径中的卡券标识及数字解析错误。
@@ -157,6 +165,7 @@ func (s *Server) exportCard(w http.ResponseWriter, r *http.Request) {
 
 // getOrderDeliveredCards 返回订单自动发货时发出的卡密；先复用订单详情的账号归属校验，再按订单读取台账。
 func (s *Server) getOrderDeliveredCards(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	// sess 保存认证中间件注入的当前用户会话。
 	sess := auth.SessionFromContext(r.Context())
 	// order、err 保存通过归属校验的订单及错误。

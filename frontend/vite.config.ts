@@ -92,6 +92,25 @@ export default defineConfig({
           ) {
             return 'chat-session-actions';
           }
+          // 聊天本地搜索、会内检索、买家订单速查与深链定位独立分片，避免溯源交互挤占聊天主页面预算。
+          if (
+            modulePath.includes('/app/features/chat/useChatSearch.') ||
+            modulePath.includes('/app/features/chat/useConversationSearch.') ||
+            modulePath.includes('/app/features/chat/useChatBuyerOrders.') ||
+            modulePath.includes('/app/features/chat/useChatDeepLink.') ||
+            modulePath.includes('/app/features/chat/components/ChatSearchResults.') ||
+            modulePath.includes('/app/features/chat/components/ChatBuyerOrdersPanel.')
+          ) {
+            return 'chat-search-trace';
+          }
+          // 全局卡密溯源台账 Hook 与弹窗行组件独立分片，避免全站台账检索挤占卡密主页面预算。
+          if (
+            modulePath.includes('/app/features/cards/globalSaleRecords.') ||
+            modulePath.includes('/app/features/cards/components/GlobalCardSaleRecordsDialog.') ||
+            modulePath.includes('/app/features/cards/components/SaleRecordRow.')
+          ) {
+            return 'cards-sale-trace';
+          }
           // 卡密动作协调器与图片来源控件独立分片，保持卡密页面既有预算，不把业务逻辑并入主页面。
           if (modulePath.includes('/app/features/cards/cardActions.')) return 'cards-runtime';
           // 订单动作协调器拥有同步进度、人工发货与详情操作状态，独立运行时分片避免这些业务逻辑挤占订单展示页预算。

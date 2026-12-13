@@ -46,27 +46,44 @@ type CardSaleRecord struct {
 	Content string
 	// Status 取 SaleStatusReserved 或 SaleStatusSold。
 	Status string
-	// RunID、CookieID、OrderID、ItemID、BuyerID 是消费时的订单上下文。
-	RunID    int64
+	// RunID 是触发本次消费的自动化运行标识；独立动作或人工路径为零。
+	RunID int64
+	// CookieID 是订单所属闲鱼账号标识，与订单归属一起隔离不同账号的同号订单。
 	CookieID string
-	OrderID  string
-	ItemID   string
-	BuyerID  string
+	// OrderID 是平台订单号，订单详情用它反查本单已发出的卡密。
+	OrderID string
+	// ItemID 是订单商品标识，仅用于导出核对。
+	ItemID string
+	// BuyerID 是买家标识，用于按买家反查台账并支撑订单搜索。
+	BuyerID string
+	// BuyerName 是读取时从 chat_sessions 关联出的买家昵称快照，只用于展示与导出，写入时忽略。
+	BuyerName string
+	// BuyerNote 是读取时从 chat_buyer_notes 关联出的本地买家备注，只用于展示与导出，写入时忽略。
+	BuyerNote string
 	// CreatedAt 是扣减库存时刻（Unix 秒）；SoldAt 是确认售出时刻（Unix 秒），未确认时为零。
 	CreatedAt int64
 	SoldAt    int64
 }
 
-// CardSaleQuery 描述售出台账的分页查询条件。
+// CardSaleQuery 描述售出台账的查询条件；CardID 为零表示跨卡密组检索全局台账。
 type CardSaleQuery struct {
 	// UserID 是必填的所有者隔离条件。
 	UserID int64
 	// CardID 为零时不限卡密组。
 	CardID int64
+	// CookieID 为空时不限账号，否则精确匹配台账所属闲鱼账号。
+	CookieID string
 	// Status 为空时不限状态，否则必须是台账状态之一。
 	Status string
-	// Search 按订单号精确匹配或卡密内容子串匹配；为空不过滤。
+	// OrderID 为空时不限订单号，否则精确匹配平台订单号。
+	OrderID string
+	// BuyerID 为空时不限买家，否则精确匹配买家标识。
+	BuyerID string
+	// Search 是大小写不敏感的搜索词，匹配订单号、卡密内容、买家、商品、卡密组名称以及关联的买家昵称与备注；为空不过滤。
 	Search string
+	// StartAt 与 EndAt 是 Unix 秒时间范围下界与上界，按售出时间（未确认时取记账时间）过滤；零表示该侧不限。
+	StartAt int64
+	EndAt   int64
 	// Limit 与 Offset 控制分页，Limit 小于等于零时取 50 且最大 200。
 	Limit  int
 	Offset int
@@ -80,17 +97,26 @@ type CardSalePage struct {
 	Total int64
 }
 
-// saleRecordColumns 是读取台账记录时统一使用的列顺序，必须与 scanSaleRecord 保持一致。
-const saleRecordColumns = `id,user_id,card_id,card_name,card_type,content,status,run_id,cookie_id,order_id,item_id,buyer_id,created_at,sold_at,cost_cents`
+// saleBuyerNameColumn 是台账行的买家昵称派生列；台账表必须起别名 r，按账号与买家取最近一条非空昵称，避免多会话造成行膨胀。
+const saleBuyerNameColumn = `COALESCE((SELECT cs.buyer_name FROM chat_sessions cs
+	WHERE cs.cookie_id=r.cookie_id AND cs.buyer_id=r.buyer_id AND r.buyer_id<>'' AND cs.buyer_name<>''
+	ORDER BY cs.last_message_at DESC, cs.chat_id LIMIT 1),'')`
 
-// scanSaleRecord 按 saleRecordColumns 的顺序读取一行台账；scan 是 Rows.Scan 或 Row.Scan。
+// saleBuyerNoteColumn 是台账行的买家备注派生列；台账表必须起别名 r，只按账号与买家取唯一备注。
+const saleBuyerNoteColumn = `COALESCE((SELECT bn.content FROM chat_buyer_notes bn
+	WHERE bn.cookie_id=r.cookie_id AND bn.buyer_id=r.buyer_id AND r.buyer_id<>'' LIMIT 1),'')`
+
+// saleRecordSelectColumns 是读取台账时统一使用的列顺序，必须与 scanSaleRecord 一致；查询必须把 card_sale_records 起别名 r。
+const saleRecordSelectColumns = `r.id,r.user_id,r.card_id,r.card_name,r.card_type,r.content,r.status,r.run_id,r.cookie_id,r.order_id,r.item_id,r.buyer_id,r.created_at,r.sold_at,r.cost_cents,` + saleBuyerNameColumn + `,` + saleBuyerNoteColumn
+
+// scanSaleRecord 按 saleRecordSelectColumns 的顺序读取一行台账；scan 是 Rows.Scan 或 Row.Scan。
 func scanSaleRecord(scan func(dest ...any) error) (CardSaleRecord, error) {
-	// record 保存读取到的台账记录。
+	// record 保存读取到的台账记录，包含关联出的买家昵称与备注。
 	var record CardSaleRecord
 	// scanErr 保存读取行的数据库错误。
 	scanErr := scan(&record.ID, &record.UserID, &record.CardID, &record.CardName, &record.CardType, &record.Content,
 		&record.Status, &record.RunID, &record.CookieID, &record.OrderID, &record.ItemID, &record.BuyerID,
-		&record.CreatedAt, &record.SoldAt, &record.CostCents)
+		&record.CreatedAt, &record.SoldAt, &record.CostCents, &record.BuyerName, &record.BuyerNote)
 	return record, scanErr
 }
 
@@ -295,14 +321,14 @@ func (c *Cards) MarkSaleRecordsSold(ctx context.Context, ids ...int64) error {
 	return err
 }
 
-// ListSaleRecords 按 query 分页读取售出台账，所有查询必须带 UserID。
+// ListSaleRecords 按 query 分页读取售出台账，所有查询必须带 UserID；CardID 为零时跨卡密组读取全局台账。
 func (c *Cards) ListSaleRecords(ctx context.Context, query CardSaleQuery) (CardSalePage, error) {
 	// where、args 是动态拼接的过滤条件及其参数，值一律走占位符。
 	where, args := saleRecordFilter(query)
 	// page 保存读取结果。
 	var page CardSalePage
 	// scanErr 保存统计符合条件记录总数的错误。
-	if scanErr := c.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM card_sale_records WHERE `+where, args...).Scan(&page.Total); scanErr != nil {
+	if scanErr := c.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM card_sale_records r WHERE `+where, args...).Scan(&page.Total); scanErr != nil {
 		return CardSalePage{}, scanErr
 	}
 	// limit 把分页大小限制在 1 到 200，默认 50。
@@ -318,10 +344,11 @@ func (c *Cards) ListSaleRecords(ctx context.Context, query CardSaleQuery) (CardS
 	if offset < 0 {
 		offset = 0
 	}
+	// pageArgs 在过滤参数末尾追加分页参数，避免覆盖计数查询用过的参数切片。
+	pageArgs := append(append([]any{}, args...), limit, offset)
 	// rows、queryErr 保存当前页查询结果。
 	rows, queryErr := c.DB.QueryContext(ctx,
-		`SELECT `+saleRecordColumns+` FROM card_sale_records WHERE `+where+` ORDER BY id DESC LIMIT ? OFFSET ?`,
-		append(args, limit, offset)...)
+		`SELECT `+saleRecordSelectColumns+` FROM card_sale_records r WHERE `+where+` ORDER BY r.id DESC LIMIT ? OFFSET ?`, pageArgs...)
 	if queryErr != nil {
 		return CardSalePage{}, queryErr
 	}
@@ -337,26 +364,61 @@ func (c *Cards) ListSaleRecords(ctx context.Context, query CardSaleQuery) (CardS
 	return page, rows.Err()
 }
 
-// saleRecordFilter 把查询条件转换为 WHERE 片段和参数；搜索词中的 LIKE 通配符会被转义。
+// likeSubstringPattern 把搜索词转换为小写 LIKE 子串模式，并转义 LIKE 通配符，配合 ESCAPE '!' 使用。
+func likeSubstringPattern(search string) string {
+	return "%" + strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(strings.ToLower(strings.TrimSpace(search))) + "%"
+}
+
+// saleRecordFilter 把查询条件转换为以 r 为台账表别名的 WHERE 片段和参数；搜索词中的 LIKE 通配符会被转义。
 func saleRecordFilter(query CardSaleQuery) (string, []any) {
-	// clauses、args 依次保存过滤片段和对应参数。
-	clauses := []string{"user_id=?"}
+	// clauses 依次保存按 AND 连接的过滤片段，首项固定为所有者隔离。
+	clauses := []string{"r.user_id=?"}
 	// args 保存与 clauses 一一对应的占位符参数，首项为所有者标识。
 	args := []any{query.UserID}
 	if query.CardID > 0 {
-		clauses = append(clauses, "card_id=?")
+		clauses = append(clauses, "r.card_id=?")
 		args = append(args, query.CardID)
 	}
+	// accountID 是去掉首尾空白的账号筛选值，为空表示不限账号。
+	if accountID := strings.TrimSpace(query.CookieID); accountID != "" {
+		clauses = append(clauses, "r.cookie_id=?")
+		args = append(args, accountID)
+	}
 	if query.Status != "" {
-		clauses = append(clauses, "status=?")
+		clauses = append(clauses, "r.status=?")
 		args = append(args, query.Status)
+	}
+	// orderID 是去掉首尾空白的订单号筛选值，为空表示不限订单。
+	if orderID := strings.TrimSpace(query.OrderID); orderID != "" {
+		clauses = append(clauses, "r.order_id=?")
+		args = append(args, orderID)
+	}
+	// buyerID 是去掉首尾空白的买家筛选值，为空表示不限买家。
+	if buyerID := strings.TrimSpace(query.BuyerID); buyerID != "" {
+		clauses = append(clauses, "r.buyer_id=?")
+		args = append(args, buyerID)
 	}
 	// search 是去掉首尾空白后的搜索词，为空则不加搜索条件。
 	if search := strings.TrimSpace(query.Search); search != "" {
-		// pattern 是转义后的 LIKE 子串模式。
-		pattern := "%" + strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(search) + "%"
-		clauses = append(clauses, `(order_id=? OR content LIKE ? ESCAPE '!')`)
-		args = append(args, search, pattern)
+		// pattern 是小写转义后的 LIKE 子串模式，七个占位符共用同一参数。
+		pattern := likeSubstringPattern(search)
+		clauses = append(clauses, `(LOWER(r.order_id) LIKE ? ESCAPE '!' OR LOWER(r.content) LIKE ? ESCAPE '!'
+			OR LOWER(r.buyer_id) LIKE ? ESCAPE '!' OR LOWER(r.item_id) LIKE ? ESCAPE '!' OR LOWER(r.card_name) LIKE ? ESCAPE '!'
+			OR (r.buyer_id<>'' AND EXISTS (SELECT 1 FROM chat_sessions cs
+				WHERE cs.cookie_id=r.cookie_id AND cs.buyer_id=r.buyer_id AND LOWER(cs.buyer_name) LIKE ? ESCAPE '!'))
+			OR (r.buyer_id<>'' AND EXISTS (SELECT 1 FROM chat_buyer_notes bn
+				WHERE bn.cookie_id=r.cookie_id AND bn.buyer_id=r.buyer_id AND LOWER(bn.content) LIKE ? ESCAPE '!')))`)
+		for /* bound 是本次搜索需要重复绑定的 LIKE 模式个数 */ bound := 0; bound < 7; bound++ {
+			args = append(args, pattern)
+		}
+	}
+	if query.StartAt > 0 {
+		clauses = append(clauses, "(CASE WHEN r.sold_at > 0 THEN r.sold_at ELSE r.created_at END) >= ?")
+		args = append(args, query.StartAt)
+	}
+	if query.EndAt > 0 {
+		clauses = append(clauses, "(CASE WHEN r.sold_at > 0 THEN r.sold_at ELSE r.created_at END) <= ?")
+		args = append(args, query.EndAt)
 	}
 	return strings.Join(clauses, " AND "), args
 }
@@ -365,7 +427,7 @@ func saleRecordFilter(query CardSaleQuery) (string, []any) {
 func (c *Cards) ListSaleRecordsByOrder(ctx context.Context, userID int64, cookieID, orderID string) ([]CardSaleRecord, error) {
 	// rows、queryErr 保存按订单读取台账的结果。
 	rows, queryErr := c.DB.QueryContext(ctx,
-		`SELECT `+saleRecordColumns+` FROM card_sale_records WHERE user_id=? AND cookie_id=? AND order_id=? ORDER BY id`,
+		`SELECT `+saleRecordSelectColumns+` FROM card_sale_records r WHERE r.user_id=? AND r.cookie_id=? AND r.order_id=? ORDER BY r.id`,
 		userID, cookieID, orderID)
 	if queryErr != nil {
 		return nil, queryErr
@@ -382,6 +444,52 @@ func (c *Cards) ListSaleRecordsByOrder(ctx context.Context, userID int64, cookie
 		out = append(out, record)
 	}
 	return out, rows.Err()
+}
+
+// AllSaleRecordsForExport 按 id 倒序返回符合 query 的全部台账且不分页；CardID 为零时导出跨卡密组全局台账。
+// 结果可能很长，只允许导出用例调用，并必须先界定 UserID 隔离范围。
+func (c *Cards) AllSaleRecordsForExport(ctx context.Context, query CardSaleQuery) ([]CardSaleRecord, error) {
+	// where、args 是动态拼接的过滤条件及其参数，值一律走占位符。
+	where, args := saleRecordFilter(query)
+	// rows、queryErr 保存全量导出查询结果。
+	rows, queryErr := c.DB.QueryContext(ctx,
+		`SELECT `+saleRecordSelectColumns+` FROM card_sale_records r WHERE `+where+` ORDER BY r.id DESC`, args...)
+	if queryErr != nil {
+		return nil, queryErr
+	}
+	defer rows.Close()
+	// out 保存读取到的台账记录。
+	out := make([]CardSaleRecord, 0, 64)
+	for rows.Next() {
+		// record、scanErr 保存当前行解析出的台账记录及解析错误。
+		record, scanErr := scanSaleRecord(rows.Scan)
+		if scanErr != nil {
+			return nil, scanErr
+		}
+		out = append(out, record)
+	}
+	return out, rows.Err()
+}
+
+// CountOrderSaleRecords 统计 userID 名下账号的 orderID 已发出的台账行数，供手动发货识别历史交付。
+// 归属通过 cookies 当前所有者判定：账号改挂后旧的台账 user_id 不会让统计漏行而误判为未发货。
+// userID 或 orderID 无效时返回 0，读取失败必须原样返回错误，调用方不得按“无台账”处理。
+func (c *Cards) CountOrderSaleRecords(ctx context.Context, userID int64, orderID string) (int, error) {
+	// trimmedOrderID 是去掉首尾空白的订单号，空值不构成可统计对象。
+	trimmedOrderID := strings.TrimSpace(orderID)
+	if userID <= 0 || trimmedOrderID == "" {
+		return 0, nil
+	}
+	// count 是符合归属与订单条件的台账行数。
+	var count int
+	// readErr 保存统计查询错误，失败必须让调用方保守处理。
+	readErr := c.DB.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM card_sale_records r JOIN cookies c ON c.id=r.cookie_id AND c.user_id=? WHERE r.order_id=?`,
+		userID, trimmedOrderID).Scan(&count)
+	if readErr != nil {
+		return 0, readErr
+	}
+	return count, nil
 }
 
 // SaleCounts 返回用户每个卡密组已确认售出的记录数，键为卡密组标识；只统计 sold，不含待核对。
@@ -407,11 +515,11 @@ func (c *Cards) SaleCounts(ctx context.Context, userID int64) (map[int64]int64, 
 	return counts, rows.Err()
 }
 
-// AllSaleRecords 按售出先后（id 升序）返回卡密组的全部台账，供导出使用；userID 与 cardID 都必须匹配。
+// AllSaleRecords 按售出先后（id 升序）返回卡密组的全部台账，供单卡密组导出使用；userID 与 cardID 都必须匹配。
 func (c *Cards) AllSaleRecords(ctx context.Context, userID, cardID int64) ([]CardSaleRecord, error) {
 	// rows、queryErr 保存导出查询结果。
 	rows, queryErr := c.DB.QueryContext(ctx,
-		`SELECT `+saleRecordColumns+` FROM card_sale_records WHERE user_id=? AND card_id=? ORDER BY id`, userID, cardID)
+		`SELECT `+saleRecordSelectColumns+` FROM card_sale_records r WHERE r.user_id=? AND r.card_id=? ORDER BY r.id`, userID, cardID)
 	if queryErr != nil {
 		return nil, queryErr
 	}

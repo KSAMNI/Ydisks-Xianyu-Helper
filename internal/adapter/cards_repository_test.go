@@ -372,3 +372,66 @@ func TestCardsRepositorySaleRecordMapping(t *testing.T) {
 		t.Fatalf("empty=%#v err=%v", empty, emptyErr)
 	}
 }
+
+// TestCardsRepositoryGlobalSaleExport 验证跨卡密组导出把运行标识、成本、买家昵称与备注完整映射，并保持用户隔离。
+func TestCardsRepositoryGlobalSaleExport(t *testing.T) {
+	// store 是使用临时 SQLite 数据库的测试存储。
+	store, cleanup := newAdapterTestStore(t)
+	defer cleanup()
+	// repository 是被测卡密数据库适配器。
+	repository := NewCardsRepository(store)
+	// ctx 是测试使用的根上下文。
+	ctx := context.Background()
+	// owner、ownerErr 是测试用户及其读取错误。
+	owner, ownerErr := store.Users.GetByUsername(ctx, "admin")
+	if ownerErr != nil {
+		t.Fatal(ownerErr)
+	}
+	// cardID、createErr 是带单位成本的 data 卡密组标识与创建错误。
+	cardID, createErr := repository.Create(ctx, cardsapp.Card{Name: "溯源码", Type: "data", DataContent: "K1\nK2", Enabled: true, UnitCostCents: 300, UserID: owner.ID})
+	if createErr != nil {
+		t.Fatal(createErr)
+	}
+	// 会话昵称与买家备注是台账展示与搜索的关联来源。
+	if sessionErr := store.Chats.UpsertSession(ctx, db.ChatSession{CookieID: "cid", ChatID: "chat-1", BuyerID: "b1", BuyerName: "小红", LastMessageAt: 10}); sessionErr != nil {
+		t.Fatal(sessionErr)
+	}
+	// noteErr 保存买家备注写入错误，失败时无法验证台账关联字段。
+	if _, noteErr := store.Chats.SaveBuyerNote(ctx, db.ChatBuyerNote{CookieID: "cid", BuyerID: "b1", Content: "月结客户"}); noteErr != nil {
+		t.Fatal(noteErr)
+	}
+	// recordID 是预留台账标识；reserveErr 保存扣减库存并记账的错误。
+	_, recordID, reserveErr := store.Cards.ReserveBatchData(ctx, cardID, db.CardSaleMeta{RunID: 5, CookieID: "cid", OrderID: "o1", ItemID: "i1", BuyerID: "b1"})
+	if reserveErr != nil || recordID == 0 {
+		t.Fatalf("record=%d err=%v", recordID, reserveErr)
+	}
+
+	// page、listErr 是跨卡密组的分页结果与错误。
+	page, listErr := repository.ListSaleRecords(ctx, owner.ID, cardsapp.SaleListQuery{Limit: 10})
+	if listErr != nil || page.Total != 1 || len(page.Records) != 1 {
+		t.Fatalf("page=%+v err=%v", page, listErr)
+	}
+	// record 是映射后的应用模型，运行标识、成本与买家上下文都必须保留。
+	record := page.Records[0]
+	if record.ID != recordID || record.RunID != 5 || record.CostCents != 300 || record.BuyerName != "小红" || record.BuyerNote != "月结客户" ||
+		record.CardID != cardID || record.BuyerID != "b1" || record.Status != cardsapp.SaleStatusReserved {
+		t.Fatalf("字段映射错误: %+v", record)
+	}
+	// exported 是按买家昵称搜索到的全量台账，必须与分页结果一致。
+	exported, exportErr := repository.AllSaleRecordsForExport(ctx, owner.ID, cardsapp.SaleListQuery{Search: "小红"})
+	if exportErr != nil || len(exported) != 1 || exported[0] != record {
+		t.Fatalf("exported=%+v err=%v", exported, exportErr)
+	}
+	// 不存在的搜索词与跨用户查询都必须为空。
+	if none, noneErr := repository.AllSaleRecordsForExport(ctx, owner.ID, cardsapp.SaleListQuery{Search: "不存在"}); noneErr != nil || len(none) != 0 {
+		t.Fatalf("none=%+v err=%v", none, noneErr)
+	}
+	// foreign、foreignErr 保存其他用户的导出结果及错误，必须保持空结果隔离。
+	if foreign, foreignErr := repository.AllSaleRecordsForExport(ctx, owner.ID+1, cardsapp.SaleListQuery{}); foreignErr != nil || len(foreign) != 0 {
+		t.Fatalf("跨用户必须隔离: %+v err=%v", foreign, foreignErr)
+	}
+	// 缺少数据库依赖时导出必须快速失败，而不是返回空文件。
+	if _, missingErr := NewCardsRepository(nil).AllSaleRecordsForExport(ctx, 1, cardsapp.SaleListQuery{}); missingErr == nil {
+		t.Fatal("缺少依赖时必须返回错误")
+	}
+}

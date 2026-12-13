@@ -109,12 +109,19 @@ func TestChatSessionAndMessageLifecycle(t *testing.T) {
 	if pagedErr != nil || len(paged) == 0 {
 		t.Fatalf("paged=%+v err=%v", paged, pagedErr)
 	}
-	// err 表示把会话摘要改为平台遮罩昵称时的数据库错误。
-	if err := store.Chats.UpdateSessionIdentity(ctx, cookieID, "chat", "", "x***3", ""); err != nil {
+	// maskedSession 保存只有平台遮罩昵称的会话，用于验证真实昵称优先于遮罩昵称。
+	maskedSession := ChatSession{CookieID: cookieID, ChatID: "chat-masked", BuyerID: "buyer-masked", BuyerName: "x***3", LastMessageAt: 1}
+	// err 表示遮罩昵称会话首次写入的数据库错误。
+	if err := store.Chats.UpsertSession(ctx, maskedSession); err != nil {
+		t.Fatal(err)
+	}
+	// err 表示遮罩昵称会话写入真实入站消息昵称的数据库错误。
+	if _, _, err := store.Chats.SaveMessage(ctx, maskedSession, ChatMessage{MessageKey: "masked-in-1", Direction: "incoming",
+		SenderID: "buyer-masked", SenderName: "真实昵称", MessageType: "text", Content: "你好", Status: "received", SentAt: 120}, false); err != nil {
 		t.Fatal(err)
 	}
 	// nickname、nicknameErr 保存未遮罩历史昵称回退结果。
-	nickname, nicknameErr := store.Chats.BuyerNicknameForAutomation(ctx, cookieID, "chat")
+	nickname, nicknameErr := store.Chats.BuyerNicknameForAutomation(ctx, cookieID, "chat-masked")
 	if nicknameErr != nil || nickname != "真实昵称" {
 		t.Fatalf("nickname=%q err=%v", nickname, nicknameErr)
 	}

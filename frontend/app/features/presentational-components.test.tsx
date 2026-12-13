@@ -129,7 +129,7 @@ describe('前端纯展示组件', /* 当前回调处理无浏览器依赖的展�
     />);
     expect(markup).toContain('已发货');
     expect(markup).toContain('测试账号');
-    expect(markup).toContain('订单号/商品/买家');
+    expect(markup).toContain('搜索订单号、商品、买家、已发卡密或买家备注');
     expect(markup).toContain('aria-label="按账号筛选订单"');
   });
 });

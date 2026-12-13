@@ -11,6 +11,8 @@ CardBatchResponse,
   CardSalePage,
   CardSaleQuery,
   CardSaleRecord,
+  GlobalCardSaleExportQuery,
+  GlobalCardSaleQuery,
 MutationIDResponse,OperationResponse
 } from './models';
 import { type RequestControlOptions } from '../../../shared/http/client';
@@ -144,6 +146,7 @@ export const testCardAPI = async (data: CardAPIConfigInput, cardId?: number, opt
 // normalizeSaleRecord 把传输层售出记录转换为 UI 模型；时间统一换算为毫秒，待核对记录没有确认时间时回退为扣库存时间。
 const normalizeSaleRecord = (item: CardSaleRecordTransport): CardSaleRecord => ({
   id: item.id,
+  cardId: item.card_id ?? 0,
   content: item.content,
   status: item.status === 'sold' ? 'sold' : 'reserved',
   cardName: item.card_name,
@@ -151,7 +154,32 @@ const normalizeSaleRecord = (item: CardSaleRecordTransport): CardSaleRecord => (
   orderId: item.order_id,
   itemId: item.item_id,
   buyerId: item.buyer_id,
+  runId: item.run_id ?? 0,
+  costCents: item.cost_cents ?? 0,
+  buyerName: item.buyer_name ?? '',
+  buyerNote: item.buyer_note ?? '',
   soldAtMs: (item.sold_at || item.created_at) * 1000,
+});
+
+// toControlOptions 统一兼容 AbortSignal 与完整 RequestControlOptions 两种调用方式。
+const toControlOptions = (optionsOrSignal?: RequestControlOptions | AbortSignal): RequestControlOptions | undefined => {
+  if (!optionsOrSignal) return undefined;
+  if (typeof AbortSignal !== 'undefined' && optionsOrSignal instanceof AbortSignal) {
+    return { signal: optionsOrSignal };
+  }
+  return optionsOrSignal as RequestControlOptions;
+};
+
+// globalSaleFilterParams 将全局台账前端筛选条件映射为契约查询参数，空值省略不发。
+const globalSaleFilterParams = (query: GlobalCardSaleExportQuery) => ({
+  card_id: query.cardId && query.cardId > 0 ? query.cardId : undefined,
+  account_id: query.accountId?.trim() || undefined,
+  status: query.status || undefined,
+  order_id: query.orderId?.trim() || undefined,
+  buyer_id: query.buyerId?.trim() || undefined,
+  search: query.search.trim() || undefined,
+  start_at: query.startAt && query.startAt > 0 ? query.startAt : undefined,
+  end_at: query.endAt && query.endAt > 0 ? query.endAt : undefined,
 });
 
 // getCardSaleRecords 分页读取卡密组的售出记录；调用方通过 signal 在切换卡密组或关闭弹窗时取消旧请求。
@@ -164,6 +192,27 @@ export const getCardSaleRecords = async (cardId: number, query: CardSaleQuery, o
     },
     signal,
   }), options);
+  return { records: response.data.map(normalizeSaleRecord), total: response.total, totalPages: Math.max(1, response.total_pages) };
+};
+
+// getAllCardSaleRecords 分页读取当前用户全站卡密售出台账；支持传入 AbortSignal 或 RequestControlOptions 以取消过期请求。
+export const getAllCardSaleRecords = async (
+  // query 是全局卡密台账的筛选与分页条件。
+  query: GlobalCardSaleQuery,
+  // signalOrOptions 控制当前全局台账请求的取消与超时生命周期。
+  signalOrOptions?: AbortSignal | RequestControlOptions,
+): Promise<CardSalePage> => {
+  // response 是契约客户端返回的全站售出台账分页数据，卡密明文仅随当前视图持有。
+  const response: CardSaleRecordListTransport = await runContractRequest(/* signal 绑定当前全局台账查询的生命周期。 */ signal => contractClient.GET('/api/v1/cards/sale-records', {
+    params: {
+      query: {
+        ...globalSaleFilterParams(query),
+        page: query.page,
+        page_size: query.pageSize,
+      },
+    },
+    signal,
+  }), toControlOptions(signalOrOptions));
   return { records: response.data.map(normalizeSaleRecord), total: response.total, totalPages: Math.max(1, response.total_pages) };
 };
 
@@ -185,4 +234,27 @@ export const exportCard = async (cardId: number, scope: CardExportScope, options
     return result as unknown as { /* data 是二进制正文。 */ data?: Blob; /* error 是契约错误体。 */ error?: unknown; /* response 是原始响应，用于读取响应头。 */ response: Response };
   }, { timeoutMs: 120_000, ...options });
   return { blob, filename: filenameFromContentDisposition(disposition, scope === 'sold' ? 'sold-cards.csv' : 'unsold-cards.txt') };
+};
+
+// exportAllCardSaleRecords 按当前全局筛选条件导出全站卡密售出台账 CSV；文件名取自服务端 Content-Disposition。
+export const exportAllCardSaleRecords = async (
+  // query 是全局卡密台账导出筛选条件（不含分页）。
+  query: GlobalCardSaleExportQuery,
+  // signalOrOptions 控制本次全局导出请求的取消与超时。
+  signalOrOptions?: AbortSignal | RequestControlOptions,
+): Promise<CardExportFile> => {
+  // disposition 保存响应头中的文件名建议，用于浏览器触发附件下载。
+  let disposition = '';
+  // blob 是服务端生成的 UTF-8 BOM CSV 二进制内容。
+  const blob = await runContractRequest<Blob>(/* 全局台账导出回调：signal 绑定当前导出请求的生命周期。 */ async signal => {
+    // result 是 parseAs=blob 的契约响应，收窄为二进制正文结构供统一错误处理使用。
+    const result = await contractClient.GET('/api/v1/cards/sale-records/export', {
+      params: { query: globalSaleFilterParams(query) },
+      parseAs: 'blob',
+      signal,
+    });
+    disposition = result.response.headers.get('Content-Disposition') ?? '';
+    return result as unknown as { /* data 是 CSV 二进制正文。 */ data?: Blob; /* error 是契约错误体。 */ error?: unknown; /* response 是原始响应，用于读取响应头。 */ response: Response };
+  }, { timeoutMs: 120_000, ...toControlOptions(signalOrOptions) });
+  return { blob, filename: filenameFromContentDisposition(disposition, 'card-sale-records.csv') };
 };

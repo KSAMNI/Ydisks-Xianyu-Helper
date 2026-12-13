@@ -27,8 +27,13 @@ export const ConversationListItem: React.FC<ConversationListItemProps> = ({ sess
         {session.peer_avatar_url ? <img src={session.peer_avatar_url} alt="" className="h-full w-full object-cover" /> : <UserRound className="h-5 w-5" />}
       </div>
       <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
           <span className="truncate text-sm font-extrabold text-slate-900">{session.peer_name || `用户 ${session.peer_user_id}`}</span>
+          {session.buyer_note?.trim() && (
+            <span title={`买家备注：${session.buyer_note.trim()}`} className="max-w-[104px] shrink-0 truncate rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-700 ring-1 ring-inset ring-amber-200/70">
+              {session.buyer_note.trim()}
+            </span>
+          )}
         </div>
         <div className="mt-1 flex items-center gap-2">
           <span className="truncate text-xs text-slate-500">{session.last_message || '暂无消息'}</span>

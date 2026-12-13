@@ -35,51 +35,69 @@ type OrderRow struct {
 
 // OrderListFilter 是订单列表分页查询条件。
 type OrderListFilter struct {
-	UserID   int64
+	// UserID 是当前用户标识，订单通过账号归属隔离到该用户。
+	UserID int64
+	// CookieID 为空时不限账号，否则只返回该账号的订单。
 	CookieID string
-	Status   string
-	Search   string
-	Limit    int
-	Offset   int
+	// Status 为空或 all 时不限状态，否则按规范化状态集合过滤。
+	Status string
+	// Search 是大小写不敏感的搜索词，覆盖订单号、商品、买家、收货人、已发卡密内容与买家备注。
+	Search string
+	// BuyerID 为空时不限买家，否则精确匹配买家标识，供聊天窗口查询指定买家订单。
+	BuyerID string
+	// Limit 是单页记录数上限，小于等于零时取 20。
+	Limit int
+	// Offset 是分页偏移，负数按 0 处理。
+	Offset int
 }
 
-// ListForUser 按用户隔离分页查询订单，并带出商品标题/详情。
+// ListForUser 按用户隔离分页查询订单，并带出商品标题/详情；搜索同时覆盖已发卡密内容与买家备注。
 func (o *Orders) ListForUser(ctx context.Context, f OrderListFilter) ([]OrderRow, int, error) {
 	if f.Limit <= 0 {
 		f.Limit = 20
 	}
-	// where 用于本次流程后续判断的where
+	// where 保存按 AND 连接的筛选片段，首项固定为用户归属与未删除。
 	where := []string{"c.user_id=?", "o.deleted_at IS NULL"}
-	// args 用于本次流程后续判断的args
+	// args 保存与 where 片段一一对应的绑定参数，首项为当前用户标识。
 	args := []any{f.UserID}
 	if f.CookieID != "" {
 		where = append(where, "o.cookie_id=?")
 		args = append(args, f.CookieID)
 	}
-	if // statuses 用于本次流程后续判断的statuses
+	// buyerID 是去掉首尾空白的精确买家筛选值，为空表示不限买家。
+	if buyerID := strings.TrimSpace(f.BuyerID); buyerID != "" {
+		where = append(where, "o.buyer_id=?")
+		args = append(args, buyerID)
+	}
+	if // statuses 是规范化后的订单状态候选集合
 	statuses := normalizedStatusCandidates(f.Status); len(statuses) > 0 {
-		// placeholders 用于本次流程后续判断的placeholders
+		// placeholders 保存状态 IN 子句的占位符。
 		placeholders := make([]string, 0, len(statuses))
-		// st 表示当前遍历过程中的st
+		// st 表示当前遍历到的状态候选。
 		for _, st := range statuses {
 			placeholders = append(placeholders, "?")
 			args = append(args, st)
 		}
 		where = append(where, "o.order_status IN ("+strings.Join(placeholders, ",")+")")
 	}
-	if // search 用于本次流程后续判断的搜索
-	search := strings.ToLower(strings.TrimSpace(f.Search)); search != "" {
-		// pattern 用于本次流程后续判断的pattern
-		pattern := "%" + search + "%"
-		where = append(where, `(LOWER(o.order_id) LIKE ? OR LOWER(COALESCE(o.item_id,'')) LIKE ?
-			OR LOWER(COALESCE(o.buyer_id,'')) LIKE ? OR LOWER(COALESCE(i.item_title,'')) LIKE ?
-			OR LOWER(COALESCE(o.receiver_name,'')) LIKE ? OR LOWER(COALESCE(o.receiver_phone,'')) LIKE ?)`)
-		for // i 用于本次流程后续判断的i
-		i := 0; i < 6; i++ {
+	if // search 是规范化后的搜索词，为空表示不按关键词过滤
+	search := strings.TrimSpace(f.Search); search != "" {
+		// pattern 是小写转义后的 LIKE 子串模式，由订单、商品、收货人、台账与备注共同复用。
+		pattern := likeSubstringPattern(search)
+		where = append(where, `(LOWER(o.order_id) LIKE ? ESCAPE '!' OR LOWER(COALESCE(o.item_id,'')) LIKE ? ESCAPE '!'
+			OR LOWER(COALESCE(o.buyer_id,'')) LIKE ? ESCAPE '!' OR LOWER(COALESCE(i.item_title,'')) LIKE ? ESCAPE '!'
+			OR LOWER(COALESCE(o.receiver_name,'')) LIKE ? ESCAPE '!' OR LOWER(COALESCE(o.receiver_phone,'')) LIKE ? ESCAPE '!'
+			OR EXISTS (SELECT 1 FROM card_sale_records csr WHERE csr.user_id=? AND csr.cookie_id=o.cookie_id
+				AND csr.order_id=o.order_id AND LOWER(csr.content) LIKE ? ESCAPE '!')
+			OR (o.buyer_id<>'' AND EXISTS (SELECT 1 FROM chat_buyer_notes bn WHERE bn.cookie_id=o.cookie_id
+				AND bn.buyer_id=o.buyer_id AND LOWER(bn.content) LIKE ? ESCAPE '!')))`)
+		for /* bound 是本次搜索需要重复绑定的六类 LIKE 模式个数 */ bound := 0; bound < 6; bound++ {
 			args = append(args, pattern)
 		}
+		// 台账子查询额外绑定当前用户，买家备注子查询再绑定同一 LIKE 模式。
+		args = append(args, f.UserID, pattern, pattern)
 	}
-	// whereSQL 用于本次流程后续判断的whereSQL
+	// whereSQL 是按 AND 连接的完整 WHERE 片段。
 	whereSQL := strings.Join(where, " AND ")
 
 	// total 用于本次流程后续判断的总数

@@ -42,6 +42,8 @@ type ChatSession struct {
 	MessagesClearedAt int64 `json:"-"`
 	// LocalMessagesClearedAt 是实时消息的本地接纳截止时间，恢复可见状态时也必须保留。
 	LocalMessagesClearedAt int64 `json:"-"`
+	// BuyerNote 是卖家为该买家维护的本地备注，来自 chat_buyer_notes 表，仅用于列表、详情与搜索展示。
+	BuyerNote string `json:"buyer_note"`
 }
 
 // ChatSessionCursor 是聊天会话稳定键集分页的最后一条排序键。
@@ -94,26 +96,28 @@ type ChatStore struct {
 	Dialect Dialect
 }
 
-// UpsertSession 封装Upsert会话业务协调。
+// UpsertSession 写入或更新聊天会话摘要；买家昵称按可信等级更新，系统提示语不会覆盖真实昵称。
 func (s *ChatStore) UpsertSession(ctx context.Context, session ChatSession) error {
-	// now 用于本次流程后续判断的now
+	// now 是本次写入使用的 UTC 秒级时间戳，与会话表其他时间列保持同一单位。
 	now := time.Now().UTC().Unix()
-	// prefix 用于本次流程后续判断的prefix
+	// prefix 是当前方言的插入忽略前缀，重复会话不会写坏已存摘要。
 	prefix := dialectInsertIgnorePrefix(s.Dialect)
-	// query 用于本次流程后续判断的查询
-	query := prefix + ` INTO chat_sessions
+	// insertQuery 是会话首次建行的幂等插入语句。
+	insertQuery := prefix + ` INTO chat_sessions
 		(cookie_id,chat_id,buyer_id,buyer_name,buyer_avatar_url,item_id,item_title,item_image_url,last_message,last_message_at,unread_count,created_at,updated_at)
 		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)` + dialectInsertIgnore(s.Dialect, []string{"cookie_id", "chat_id"})
-	if // err 用于本次流程后续判断的err
-	_, err := s.DB.ExecContext(ctx, query, session.CookieID, session.ChatID, session.BuyerID, session.BuyerName,
+	// insertArgs 与插入语句占位符一一对应；昵称只写入归一后的可信取值，系统提示语写为空串。
+	insertArgs := []any{session.CookieID, session.ChatID, session.BuyerID, NormalizeBuyerName(session.BuyerName),
 		session.BuyerAvatar, session.ItemID, session.ItemTitle, session.ItemImageURL, session.LastMessage, session.LastMessageAt,
-		session.UnreadCount, now, now); err != nil {
-		return err
+		session.UnreadCount, now, now}
+	// insertErr 是首次建行结果；方言插入忽略已处理并发建行冲突。
+	if _, insertErr := s.DB.ExecContext(ctx, insertQuery, insertArgs...); insertErr != nil {
+		return insertErr
 	}
-	// err 用于本次流程后续判断的err
-	_, err := s.DB.ExecContext(ctx, `UPDATE chat_sessions SET
+	// updateQuery 是摘要更新语句；买家昵称片段只允许更可信昵称覆盖已存取值。
+	updateQuery := `UPDATE chat_sessions SET
 		buyer_id=CASE WHEN ?<>'' THEN ? ELSE buyer_id END,
-		buyer_name=CASE WHEN ?<>'' THEN ? ELSE buyer_name END,
+		` + buyerNameAssignment(session.BuyerName) + `,
 		buyer_avatar_url=CASE WHEN ?<>'' THEN ? ELSE buyer_avatar_url END,
 		item_id=CASE WHEN ?<>'' THEN ? ELSE item_id END,
 		item_title=CASE WHEN ?<>'' THEN ? ELSE item_title END,
@@ -128,12 +132,21 @@ func (s *ChatStore) UpsertSession(ctx context.Context, session ChatSession) erro
 		unread_count=CASE WHEN ?>messages_cleared_at AND ?>unread_count THEN ? ELSE unread_count END,
 		user_hidden_at=CASE WHEN user_hidden_at>0 AND ?>messages_cleared_at THEN 0 ELSE user_hidden_at END,
 		is_visible=?,updated_at=?
-		WHERE cookie_id=? AND chat_id=?`, session.BuyerID, session.BuyerID, session.BuyerName, session.BuyerName,
-		session.BuyerAvatar, session.BuyerAvatar, session.ItemID, session.ItemID, session.ItemTitle, session.ItemTitle, session.ItemImageURL, session.ItemImageURL,
-		session.ItemID, session.ItemID, session.ItemID, session.ItemID, session.ItemID, session.ItemID, session.ItemID, session.ItemID, session.ItemID, session.ItemID,
-		session.LastMessageAt, session.LastMessageAt, session.LastMessage, session.LastMessageAt, session.LastMessageAt, session.LastMessageAt,
-		session.LastMessageAt, session.UnreadCount, session.UnreadCount, session.LastMessageAt, true, now, session.CookieID, session.ChatID)
-	return err
+		WHERE cookie_id=? AND chat_id=?`
+	// updateArgs 按占位符出现顺序收集非敏感参数，避免长参数列表错位。
+	updateArgs := []any{session.BuyerID, session.BuyerID, NormalizeBuyerName(session.BuyerName),
+		session.BuyerAvatar, session.BuyerAvatar, session.ItemID, session.ItemID, session.ItemTitle, session.ItemTitle,
+		session.ItemImageURL, session.ItemImageURL}
+	// 角色相关 SET 子句各需要一对商品标识参数，商品变化时必须清零旧角色结论。
+	for rolePair := 0; rolePair < 5; rolePair++ {
+		updateArgs = append(updateArgs, session.ItemID, session.ItemID)
+	}
+	updateArgs = append(updateArgs, session.LastMessageAt, session.LastMessageAt, session.LastMessage,
+		session.LastMessageAt, session.LastMessageAt, session.LastMessageAt, session.LastMessageAt,
+		session.UnreadCount, session.UnreadCount, session.LastMessageAt, true, now, session.CookieID, session.ChatID)
+	// updateErr 是摘要更新失败原因，调用方据此判断本地会话摘要是否可信。
+	_, updateErr := s.DB.ExecContext(ctx, updateQuery, updateArgs...)
+	return updateErr
 }
 
 // ListSiblingSessionsByChatID 为 cookieID 查询同管理用户其他账号的 chatID 最小会话证据；ctx 控制取消。
@@ -363,16 +376,18 @@ func (s *ChatStore) SyncSessionSummary(ctx context.Context, cookieID, chatID, su
 	return err
 }
 
-// UpdateSessionIdentity 更新会话Identity。
+// UpdateSessionIdentity 更新会话对端身份缓存；买家昵称按可信等级更新，平台提示语不会覆盖真实昵称。
 func (s *ChatStore) UpdateSessionIdentity(ctx context.Context, cookieID, chatID, buyerID, buyerName, avatarURL string) error {
-	// err 用于本次流程后续判断的err
-	_, err := s.DB.ExecContext(ctx, `UPDATE chat_sessions SET
+	// query 是身份更新语句；昵称片段只允许更可信昵称覆盖已存真实昵称。
+	query := `UPDATE chat_sessions SET
 		buyer_id=CASE WHEN ?<>'' THEN ? ELSE buyer_id END,
-		buyer_name=CASE WHEN ?<>'' THEN ? ELSE buyer_name END,
+		` + buyerNameAssignment(buyerName) + `,
 		buyer_avatar_url=CASE WHEN ?<>'' THEN ? ELSE buyer_avatar_url END,
-		updated_at=? WHERE cookie_id=? AND chat_id=?`, buyerID, buyerID, buyerName, buyerName,
+		updated_at=? WHERE cookie_id=? AND chat_id=?`
+	// updateErr 是身份更新失败原因，调用方据此决定是否继续会话展示补全。
+	_, updateErr := s.DB.ExecContext(ctx, query, buyerID, buyerID, NormalizeBuyerName(buyerName),
 		avatarURL, avatarURL, time.Now().UTC().Unix(), cookieID, chatID)
-	return err
+	return updateErr
 }
 
 // LatestUnmaskedPeerName recovers the most recent real nickname observed in
@@ -456,16 +471,16 @@ func (s *ChatStore) SaveMessage(ctx context.Context, session ChatSession, messag
 	defer tx.Rollback()
 	// The composite foreign key on chat_messages requires the session to exist
 	// first. Insert an empty shell without touching an existing conversation.
-	// sessionPrefix 用于本次流程后续判断的会话Prefix
+	// sessionPrefix 是当前方言的插入忽略前缀，会话壳重复写入不会覆盖已有摘要。
 	sessionPrefix := dialectInsertIgnorePrefix(s.Dialect)
-	// sessionInsert 用于本次流程后续判断的会话Insert
+	// sessionInsert 是消息外键要求的会话壳幂等插入语句。
 	sessionInsert := sessionPrefix + ` INTO chat_sessions
 		(cookie_id,chat_id,buyer_id,buyer_name,buyer_avatar_url,item_id,item_title,item_image_url,last_message,last_message_at,unread_count,created_at,updated_at)
 		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)` + dialectInsertIgnore(s.Dialect, []string{"cookie_id", "chat_id"})
-	if // err 用于本次流程后续判断的err
-	_, err := tx.ExecContext(ctx, sessionInsert, session.CookieID, session.ChatID, session.BuyerID,
-		session.BuyerName, session.BuyerAvatar, session.ItemID, session.ItemTitle, session.ItemImageURL, "", int64(0), 0, now, now); err != nil {
-		return nil, false, fmt.Errorf("建立聊天会话: %w", err)
+	// sessionInsertErr 是会话壳建行结果；昵称只写入归一后的可信取值，重试不会污染已有昵称。
+	if _, sessionInsertErr := tx.ExecContext(ctx, sessionInsert, session.CookieID, session.ChatID, session.BuyerID,
+		NormalizeBuyerName(session.BuyerName), session.BuyerAvatar, session.ItemID, session.ItemTitle, session.ItemImageURL, "", int64(0), 0, now, now); sessionInsertErr != nil {
+		return nil, false, fmt.Errorf("建立聊天会话: %w", sessionInsertErr)
 	}
 	// userHiddenAt 和 messagesClearedAt 分别是本地观察截止线与平台历史永久水位。
 	var userHiddenAt, localMessagesClearedAt, messagesClearedAt int64
@@ -541,9 +556,9 @@ func (s *ChatStore) SaveMessage(ctx context.Context, session ChatSession, messag
 		if unread {
 			unreadDelta = 1
 		}
-		if // err 用于本次流程后续判断的err
-		_, err := tx.ExecContext(ctx, `UPDATE chat_sessions SET buyer_id=CASE WHEN ?<>'' THEN ? ELSE buyer_id END,
-			buyer_name=CASE WHEN ?<>'' THEN ? ELSE buyer_name END,buyer_avatar_url=CASE WHEN ?<>'' THEN ? ELSE buyer_avatar_url END,
+		// summaryQuery 是消息落库后同步会话摘要的语句；昵称使用可信等级保护片段，避免提示语覆盖真实昵称。
+		summaryQuery := `UPDATE chat_sessions SET buyer_id=CASE WHEN ?<>'' THEN ? ELSE buyer_id END,
+			` + buyerNameAssignment(session.BuyerName) + `,buyer_avatar_url=CASE WHEN ?<>'' THEN ? ELSE buyer_avatar_url END,
 			item_id=CASE WHEN ?<>'' THEN ? ELSE item_id END,item_title=CASE WHEN ?<>'' THEN ? ELSE item_title END,
 		item_image_url=CASE WHEN ?<>'' THEN ? ELSE item_image_url END,
 		account_role=CASE WHEN ?<>'' AND role_item_id<>? THEN 'unknown' ELSE account_role END,
@@ -555,12 +570,16 @@ func (s *ChatStore) SaveMessage(ctx context.Context, session ChatSession, messag
 		last_message_at=CASE WHEN last_message_at<=? THEN ? ELSE last_message_at END,
 		unread_count=unread_count+?,user_hidden_at=CASE WHEN user_hidden_at>0 THEN 0 ELSE user_hidden_at END,
 		is_visible=?,updated_at=?
-			WHERE cookie_id=? AND chat_id=?`, session.BuyerID, session.BuyerID, session.BuyerName, session.BuyerName, session.BuyerAvatar, session.BuyerAvatar,
+			WHERE cookie_id=? AND chat_id=?`
+		// summaryArgs 按摘要语句占位符顺序收集非敏感参数，昵称使用归一后的可信取值。
+		summaryArgs := []any{session.BuyerID, session.BuyerID, NormalizeBuyerName(session.BuyerName), session.BuyerAvatar, session.BuyerAvatar,
 			session.ItemID, session.ItemID, session.ItemTitle, session.ItemTitle, session.ItemImageURL, session.ItemImageURL,
 			session.ItemID, session.ItemID, session.ItemID, session.ItemID, session.ItemID, session.ItemID, session.ItemID, session.ItemID, session.ItemID, session.ItemID,
 			message.SentAt, message.Content, message.SentAt, message.SentAt, unreadDelta,
-			true, now, session.CookieID, session.ChatID); err != nil {
-			return nil, false, fmt.Errorf("更新聊天会话: %w", err)
+			true, now, session.CookieID, session.ChatID}
+		// summaryErr 是会话摘要更新失败原因，失败时整个消息事务回滚。
+		if _, summaryErr := tx.ExecContext(ctx, summaryQuery, summaryArgs...); summaryErr != nil {
+			return nil, false, fmt.Errorf("更新聊天会话: %w", summaryErr)
 		}
 	}
 	if // err 用于本次流程后续判断的err
@@ -606,31 +625,30 @@ func (s *ChatStore) UpdateMessageMediaDuration(ctx context.Context, cookieID, ke
 	return err
 }
 
-// ListSessions 读取Sessions。
+// ListSessions 按用户归属读取账号的可见会话摘要，并附带该买家的本地备注正文。
 func (s *ChatStore) ListSessions(ctx context.Context, userID int64, cookieID string, limit int) ([]ChatSession, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 200
 	}
-	// rows、err 用于本次流程后续判断的rows、err
-	rows, err := s.DB.QueryContext(ctx, `SELECT cs.cookie_id,cs.chat_id,cs.buyer_id,cs.buyer_name,cs.buyer_avatar_url,
-		cs.item_id,cs.item_title,cs.item_image_url,cs.last_message,cs.last_message_at,cs.unread_count,
-		cs.account_role,cs.buyer_user_id,cs.seller_user_id,cs.role_item_id,cs.role_source
-		FROM chat_sessions cs JOIN cookies c ON c.id=cs.cookie_id
-		WHERE c.user_id=? AND cs.cookie_id=? AND cs.is_visible=? AND cs.user_hidden_at=0 ORDER BY cs.last_message_at DESC,cs.chat_id DESC LIMIT ?`, userID, cookieID, true, limit)
-	if err != nil {
-		return nil, err
+	// listQuery 是带用户归属、账号过滤和买家备注左连的会话列表语句。
+	listQuery := `SELECT ` + chatSessionSelectColumns + `
+		FROM chat_sessions cs JOIN cookies c ON c.id=cs.cookie_id ` + chatSessionBuyerNoteJoin + `
+		WHERE c.user_id=? AND cs.cookie_id=? AND cs.is_visible=? AND cs.user_hidden_at=0
+		ORDER BY cs.last_message_at DESC,cs.chat_id DESC LIMIT ?`
+	// rows、listErr 保存会话列表游标及查询失败原因。
+	rows, listErr := s.DB.QueryContext(ctx, listQuery, userID, cookieID, true, limit)
+	if listErr != nil {
+		return nil, listErr
 	}
 	defer rows.Close()
-	// result 用于本次流程后续判断的结果
+	// result 保存按最近消息排序的会话摘要及买家备注。
 	var result []ChatSession
 	for rows.Next() {
-		// row 用于本次流程后续判断的row
+		// row 保存当前行映射得到的非敏感会话摘要。
 		var row ChatSession
-		if // err 用于本次流程后续判断的err
-		err := rows.Scan(&row.CookieID, &row.ChatID, &row.BuyerID, &row.BuyerName, &row.BuyerAvatar,
-			&row.ItemID, &row.ItemTitle, &row.ItemImageURL, &row.LastMessage, &row.LastMessageAt, &row.UnreadCount,
-			&row.AccountRole, &row.BuyerUserID, &row.SellerUserID, &row.RoleItemID, &row.RoleSource); err != nil {
-			return nil, err
+		// scanErr 是当前会话行映射失败原因，不允许返回不完整列表。
+		if scanErr := scanChatSession(rows, &row); scanErr != nil {
+			return nil, scanErr
 		}
 		result = append(result, row)
 	}
@@ -640,24 +658,28 @@ func (s *ChatStore) ListSessions(ctx context.Context, userID int64, cookieID str
 // FindSession 按用户归属、账号和会话标识精确读取一条可见会话。
 // 返回 ErrNotFound 表示会话不存在、不可见或不属于当前用户。
 func (s *ChatStore) FindSession(ctx context.Context, userID int64, cookieID, chatID string) (*ChatSession, error) {
-	// session 保存从数据库扫描出的非敏感会话摘要。
+	// session 保存从数据库扫描出的非敏感会话摘要及其买家备注。
 	var session ChatSession
-	// err 是带账号归属条件的单行查询结果。
-	err := s.DB.QueryRowContext(ctx, `SELECT cs.cookie_id,cs.chat_id,cs.buyer_id,cs.buyer_name,cs.buyer_avatar_url,
-		cs.item_id,cs.item_title,cs.item_image_url,cs.last_message,cs.last_message_at,cs.unread_count,
-		cs.account_role,cs.buyer_user_id,cs.seller_user_id,cs.role_item_id,cs.role_source
-		FROM chat_sessions cs JOIN cookies c ON c.id=cs.cookie_id
-		WHERE c.user_id=? AND cs.cookie_id=? AND cs.chat_id=? AND cs.is_visible=? AND cs.user_hidden_at=0`, userID, cookieID, chatID, true).
-		Scan(&session.CookieID, &session.ChatID, &session.BuyerID, &session.BuyerName, &session.BuyerAvatar,
-			&session.ItemID, &session.ItemTitle, &session.ItemImageURL, &session.LastMessage, &session.LastMessageAt, &session.UnreadCount,
-			&session.AccountRole, &session.BuyerUserID, &session.SellerUserID, &session.RoleItemID, &session.RoleSource)
-	if errors.Is(err, sql.ErrNoRows) {
+	// findQuery 是带用户归属和买家备注左连的单行会话查询语句。
+	findQuery := `SELECT ` + chatSessionSelectColumns + `
+		FROM chat_sessions cs JOIN cookies c ON c.id=cs.cookie_id ` + chatSessionBuyerNoteJoin + `
+		WHERE c.user_id=? AND cs.cookie_id=? AND cs.chat_id=? AND cs.is_visible=? AND cs.user_hidden_at=0`
+	// findErr 是单行会话查询结果，无行表示会话不可见或不属于当前用户。
+	findErr := scanChatSession(s.DB.QueryRowContext(ctx, findQuery, userID, cookieID, chatID, true), &session)
+	if errors.Is(findErr, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
-	if err != nil {
-		return nil, err
+	if findErr != nil {
+		return nil, findErr
 	}
 	return &session, nil
+}
+
+// listSessionPageQueryPrefix 返回会话键集分页的固定查询前缀，保证会话列与备注列顺序一致。
+func listSessionPageQueryPrefix() string {
+	return `SELECT ` + chatSessionSelectColumns + `
+		FROM chat_sessions cs JOIN cookies c ON c.id=cs.cookie_id ` + chatSessionBuyerNoteJoin + `
+		WHERE c.user_id=? AND cs.cookie_id=? AND cs.is_visible=? AND cs.user_hidden_at=0`
 }
 
 // ListSessionPage 按用户归属读取本地聊天会话的稳定键集分页结果。
@@ -666,12 +688,8 @@ func (s *ChatStore) ListSessionPage(ctx context.Context, userID int64, cookieID 
 	if limit <= 0 || limit > 200 {
 		limit = 200
 	}
-	// query 保存归属过滤、可选键集条件和稳定排序共同构成的会话分页 SQL。
-	query := `SELECT cs.cookie_id,cs.chat_id,cs.buyer_id,cs.buyer_name,cs.buyer_avatar_url,
-		cs.item_id,cs.item_title,cs.item_image_url,cs.last_message,cs.last_message_at,cs.unread_count,
-		cs.account_role,cs.buyer_user_id,cs.seller_user_id,cs.role_item_id,cs.role_source
-		FROM chat_sessions cs JOIN cookies c ON c.id=cs.cookie_id
-		WHERE c.user_id=? AND cs.cookie_id=? AND cs.is_visible=? AND cs.user_hidden_at=0`
+	// query 是带归属过滤、买家备注左连、可选键集条件和稳定排序的会话分页 SQL。
+	query := listSessionPageQueryPrefix()
 	// args 保存与会话分页 SQL 占位符严格对应的非敏感查询参数。
 	args := []any{userID, cookieID, true}
 	if cursor != nil {
@@ -689,12 +707,10 @@ func (s *ChatStore) ListSessionPage(ctx context.Context, userID int64, cookieID 
 	// sessions 保存最多 limit 加一条的扫描结果，用额外记录判断是否还有下一页。
 	sessions := make([]ChatSession, 0, limit+1)
 	for rows.Next() {
-		// session 保存当前扫描出的单个聊天会话非敏感摘要。
+		// session 保存当前扫描出的单个会话摘要及其买家备注。
 		var session ChatSession
 		// scanErr 保存当前数据库行映射到会话摘要时的错误。
-		if scanErr := rows.Scan(&session.CookieID, &session.ChatID, &session.BuyerID, &session.BuyerName, &session.BuyerAvatar,
-			&session.ItemID, &session.ItemTitle, &session.ItemImageURL, &session.LastMessage, &session.LastMessageAt, &session.UnreadCount,
-			&session.AccountRole, &session.BuyerUserID, &session.SellerUserID, &session.RoleItemID, &session.RoleSource); scanErr != nil {
+		if scanErr := scanChatSession(rows, &session); scanErr != nil {
 			return ChatSessionPage{}, scanErr
 		}
 		sessions = append(sessions, session)

@@ -33,7 +33,7 @@ func (r OrderRepository) ListOrdersForUser(ctx context.Context, filter orderapp.
 	// rows、total、err 是数据库订单列表查询结果及其错误。
 	rows, total, err := r.store.Orders.ListForUser(ctx, db.OrderListFilter{
 		UserID: filter.UserID, CookieID: filter.CookieID, Status: filter.Status,
-		Search: filter.Search, Limit: filter.Limit, Offset: filter.Offset,
+		Search: filter.Search, BuyerID: filter.BuyerID, Limit: filter.Limit, Offset: filter.Offset,
 	})
 	if err != nil {
 		return nil, 0, err
@@ -281,6 +281,15 @@ func (r OrderRepository) ListOrdersByCookieCursor(ctx context.Context, cookieID 
 		return nil, err
 	}
 	return orderRowsFromDB(rows), nil
+}
+
+// CountOrderSaleRecords 委托台账统计，供手动发货识别订单的历史交付，避免重复发卡。
+// 返回值为 userID 名下账号在该订单上的台账行数；读取失败必须原样返回错误。
+func (r OrderRepository) CountOrderSaleRecords(ctx context.Context, userID int64, orderID string) (int, error) {
+	if r.store == nil || r.store.Cards == nil {
+		return 0, errors.New("卡密售出台账仓储未初始化")
+	}
+	return r.store.Cards.CountOrderSaleRecords(ctx, userID, orderID)
 }
 
 // Create 创建订单刷新后台任务并同步应用层模型默认值。

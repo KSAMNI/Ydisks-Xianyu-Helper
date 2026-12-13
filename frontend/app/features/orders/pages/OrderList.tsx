@@ -1,7 +1,8 @@
-import { ChevronLeft,ChevronRight,Edit,ExternalLink,Eye,PackageCheck,RefreshCw,Save,Trash2,Truck,User as UserIcon,X,Zap } from 'lucide-react';
+import { ChevronLeft,ChevronRight,Edit,ExternalLink,Eye,MessageCircle,PackageCheck,RefreshCw,Save,ScrollText,Trash2,Truck,User as UserIcon,X,Zap } from 'lucide-react';
 import React from 'react';
 import { createPortal } from 'react-dom';
 import { formatLocalDateTime } from '../../../../dateTime';
+import { navigateToAppRoute } from '../../../../shared/browser/navigation';
 import type { OrderStatus } from '../api';
 import { DeliveredCardsSection } from '../components/DeliveredCardsSection';
 import { OrderDetailActionsSection } from '../components/OrderDetailActionsSection';
@@ -9,6 +10,7 @@ import { OrderSyncFeedback } from '../components/OrderSyncFeedback';
 import { OrderFilterBar } from '../components/OrderFilterBar';
 import { useOrderQuery } from '../hooks';
 import { useOrderActions } from '../orderActions';
+import { useOrderDeepLink } from '../orderDeepLink';
 import { formatOrderSpec } from '../orderSpec';
 import { PageHeader } from '../../../../shared/ui/PageHeader';
 
@@ -83,6 +85,7 @@ const OrderList: React.FC = () => {
     closeEditModal,
     closeShipModal,
   } = orderActions;
+  useOrderDeepLink({ orders, loading, setSearchText, setPage, onOpenOrder: handleViewDetail });
 
   // handleFilterChange 切换订单状态筛选并回到第一页。
   const handleFilterChange = (value: string) => {
@@ -309,17 +312,46 @@ const OrderList: React.FC = () => {
         <div className="modal-overlay-centered">
           <div className="modal-container">
             <div className="modal-header">
-              <div className="flex items-center justify-between w-full">
+              <div className="flex flex-wrap items-center justify-between gap-3 w-full">
                 <h3 className="text-2xl font-extrabold text-gray-900">订单详情</h3>
-                <button
-                  onClick={closeDetailModal}
-                  className="p-2 bg-gray-100 rounded-full hover:bg-gray-200 transition-colors"
-                >
-                  <X className="w-5 h-5 text-gray-600" />
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={/* 跳转到自动化日志并按当前订单号预填筛选。 */ () => {
+                      closeDetailModal();
+                      navigateToAppRoute('/app/rules', { tab: 'logs', order_id: selectedOrder.order_id });
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-blue-50 px-3 py-2 text-xs font-bold text-blue-700 hover:bg-blue-100 transition-colors"
+                  >
+                    <ScrollText className="w-4 h-4" />
+                    自动化日志
+                  </button>
+                  {selectedOrder.cookie_id && selectedOrder.buyer_id && (
+                    <button
+                      type="button"
+                      onClick={/* 跳转到聊天中心定位当前订单买家会话。 */ () => {
+                        closeDetailModal();
+                        navigateToAppRoute('/app/chat', {
+                          account_id: selectedOrder.cookie_id,
+                          buyer_id: selectedOrder.buyer_id,
+                          chat_id: selectedOrder.chat_id,
+                        });
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-700 hover:bg-emerald-100 transition-colors"
+                    >
+                      <MessageCircle className="w-4 h-4" />
+                      联系买家
+                    </button>
+                  )}
+                  <button
+                    onClick={closeDetailModal}
+                    className="p-2 bg-gray-100 rounded-full hover:bg-gray-200 transition-colors"
+                  >
+                    <X className="w-5 h-5 text-gray-600" />
+                  </button>
+                </div>
               </div>
             </div>
-
             <div className="modal-body space-y-6">
               {/* Order Info */}
               <div className="space-y-4">
@@ -408,7 +440,7 @@ const OrderList: React.FC = () => {
               </div>
 
               {/* 已发卡密：按订单号 key 挂载，切换订单会取消旧请求并清空明文 */}
-              <DeliveredCardsSection key={selectedOrder.order_id} orderId={selectedOrder.order_id} />
+              <DeliveredCardsSection key={selectedOrder.order_id} orderId={selectedOrder.order_id} onNavigate={closeDetailModal} />
               <OrderDetailActionsSection key={`actions:${selectedOrder.order_id}`} orderId={selectedOrder.order_id} accounts={accounts} accountName={accountNickname} />
             </div>
 

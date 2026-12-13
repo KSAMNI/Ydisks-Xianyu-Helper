@@ -239,6 +239,12 @@ type AccountTasksPort interface {
 
 // ChatPort 定义聊天 HTTP 端点消费的会话、消息和平台投递能力。
 type ChatPort interface {
+	// SearchChat 按 query 的用户、账号、关键词和范围读取本地命中；ctx 控制取消，返回结果和读取错误。
+	SearchChat(ctx context.Context, query chatapp.SearchQuery) (chatapp.SearchResult, error)
+	// SearchConversationMessages 在 userID 的 cookieID/chatID 会话中按 query 本地检索；limit 限制条数，ctx 控制取消。
+	SearchConversationMessages(ctx context.Context, userID int64, cookieID, chatID, query string, limit int) ([]chatapp.Message, error)
+	// ListStoredMessagesAround 按 userID 的 cookieID/chatID 定位 anchorMessageID；limit 限制窗口，ctx 控制取消，返回本地窗口或错误。
+	ListStoredMessagesAround(ctx context.Context, userID int64, cookieID, chatID string, anchorMessageID int64, limit int) (chatapp.MessageWindow, error)
 	SendingAvailable() bool
 	ImageUploadAvailable() bool
 	Subscribe(context.Context, int64) (<-chan chatapp.Event, func(), error)
@@ -342,6 +348,10 @@ type PublishAutomationRulesPort interface {
 
 // CardsPort 定义卡券库存 CRUD 与归属校验能力。
 type CardsPort interface {
+	// ListAllSaleRecords 按 userID 隔离跨卡密组台账；input 提供筛选分页，ctx 控制取消，返回分页或错误。
+	ListAllSaleRecords(ctx context.Context, userID int64, input cardsapp.GlobalSaleListInput) (cardsapp.SalePage, error)
+	// ExportAllSold 按 userID 与 input 筛选导出本地台账；ctx 控制取消，返回 CSV 文件或错误。
+	ExportAllSold(ctx context.Context, userID int64, input cardsapp.GlobalSaleListInput) (cardsapp.Export, error)
 	// GetAPIEditor 读取所属用户主动打开的完整编辑模板。
 	GetAPIEditor(context.Context, int64, int64) (cardsapp.APIEditor, error)
 	// PrepareAPITest 合并所属卡密的已保存配置与临时测试草稿。

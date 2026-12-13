@@ -13,6 +13,8 @@ func (s *Server) mountVersionedChatTaskRoutes(r chi.Router) {
 		r.Use(auth.RequireAuth)
 
 		r.Get("/api/v1/chat/sessions", s.listChatSessions)
+		r.Get("/api/v1/chat/search", s.searchChat)
+		r.Get("/api/v1/chat/messages/search", s.searchChatConversationMessages)
 		r.Delete("/api/v1/chat/sessions", s.deleteChatSession)
 		r.Get("/api/v1/chat/messages", s.listChatMessages)
 		r.Post("/api/v1/chat/messages", s.sendChatMessage)

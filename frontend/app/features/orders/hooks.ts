@@ -1,9 +1,9 @@
 import { useCallback,useEffect,useMemo,useRef,useState } from 'react';
+import { readUrlSearchParam } from '../../../shared/browser/navigation';
 import type { AccountDetail,Item,Order } from './api';
 import { getAccountDetails,getItems,getOrders } from './api';
 import { isCurrentOrderRequest } from './state';
 import type { OrderQueryState } from './types';
-
 // OrderQueryOptions 描述订单查询 Hook 的固定分页参数。
 interface OrderQueryOptions {
   // pageSize 是每页请求的订单数量。
@@ -22,10 +22,12 @@ export const useOrderQuery = (options: OrderQueryOptions = { pageSize: 20 }): Or
   const [filter, setFilter] = useState('all');
   // accountFilter 保存账号筛选值。
   const [accountFilter, setAccountFilter] = useState('');
+  // initialSearch 在通过深链带入 search 或 order_id 进入订单页时立即作为初始检索词，避免首屏多发一次无筛选查询。
+  const initialSearch = readUrlSearchParam('search') || readUrlSearchParam('order_id');
   // searchText 保存搜索框实时输入值。
-  const [searchText, setSearchText] = useState('');
+  const [searchText, setSearchText] = useState(initialSearch);
   // debouncedSearch 保存防抖后的服务端搜索值。
-  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState(initialSearch);
   // page 保存当前分页页码。
   const [page, setPage] = useState(1);
   // totalPages 保存服务端返回的总页数。

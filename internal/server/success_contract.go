@@ -60,6 +60,8 @@ type mutationIDResponse struct {
 
 // chatSessionDTO 是聊天会话对外暴露的非敏感 DTO，不直接复用数据库模型。
 type chatSessionDTO struct {
+	// BuyerNote 是当前用户为会话买家保存的本地备注。
+	BuyerNote string `json:"buyer_note"`
 	// AccountID 是账号稳定标识。
 	AccountID string `json:"account_id"`
 	// ChatID 是平台聊天会话标识。
@@ -103,7 +105,8 @@ func newChatSessionDTOFromApplication(session chatapp.Session) chatSessionDTO {
 	}
 	return chatSessionDTO{
 		AccountID: session.AccountID, ChatID: session.ChatID, PeerUserID: session.PeerUserID,
-		PeerName: session.PeerName, PeerAvatar: session.PeerAvatar, AccountRole: accountRole,
+		BuyerNote: session.BuyerNote,
+		PeerName:  session.PeerName, PeerAvatar: session.PeerAvatar, AccountRole: accountRole,
 		BuyerUserID: session.BuyerUserID, SellerUserID: session.SellerUserID, RoleItemID: session.RoleItemID, RoleSource: session.RoleSource, ItemID: session.ItemID,
 		ItemTitle: session.ItemTitle, ItemImageURL: session.ItemImageURL, LastMessage: session.LastMessage,
 		LastMessageAt: session.LastMessageAt, UnreadCount: session.UnreadCount,
@@ -240,6 +243,10 @@ type chatMessageEnvelope struct {
 
 // chatMessagePageResponse 是聊天消息分页接口的具名响应 DTO。
 type chatMessagePageResponse struct {
+	// HasMoreAfter 表示锚点窗口后仍有本地消息；普通分页不输出。
+	HasMoreAfter *bool `json:"has_more_after,omitempty"`
+	// AnchorMessageID 是本地定位锚点，普通分页不输出。
+	AnchorMessageID int64 `json:"anchor_message_id,omitempty"`
 	// Messages 是当前页聊天消息。
 	Messages []chatMessageDTO `json:"messages"`
 	// HasMore 表示是否还有更多历史消息。

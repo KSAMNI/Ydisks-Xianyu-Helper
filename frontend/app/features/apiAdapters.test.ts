@@ -2105,7 +2105,7 @@ test('getOrderDeliveredCards 使用版本化路径并把秒级时间归一为毫
   const cards = await getOrderDeliveredCards('o 1');
   expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/orders/o%201/delivered-cards');
   expect(cards).toEqual([
-    { id: 2, content: 'K1', status: 'sold', cardName: '组A', deliveredAtMs: 200_000 },
-    { id: 1, content: 'K2', status: 'reserved', cardName: '接口', deliveredAtMs: 100_000 },
+    { id: 2, cardId: 7, orderId: 'o 1', runId: 0, costCents: 0, buyerName: '', buyerNote: '', content: 'K1', status: 'sold', cardName: '组A', deliveredAtMs: 200_000 },
+    { id: 1, cardId: 7, orderId: 'o 1', runId: 0, costCents: 0, buyerName: '', buyerNote: '', content: 'K2', status: 'reserved', cardName: '接口', deliveredAtMs: 100_000 },
   ]);
 });

@@ -146,8 +146,10 @@ type ListFilter struct {
 	CookieID string
 	// Status 是可选的订单状态筛选条件。
 	Status string
-	// Search 是订单号、商品或买家搜索词。
+	// Search 是订单号、商品、买家、收货人、已发卡密内容或买家备注的搜索词。
 	Search string
+	// BuyerID 为空时不限买家，否则精确匹配买家标识，供聊天窗口查看指定买家订单。
+	BuyerID string
 	// Limit 是返回条数上限。
 	Limit int
 	// Offset 是分页偏移量。

@@ -16,8 +16,10 @@ type ListQuery struct {
 	CookieID string
 	// Status 是可选的订单状态筛选条件。
 	Status string
-	// Search 是订单号、商品或买家搜索词。
+	// Search 是订单号、商品、买家、收货人、已发卡密内容或买家备注的搜索词。
 	Search string
+	// BuyerID 为空时不限买家，否则精确过滤买家标识，供聊天窗口查看指定买家订单。
+	BuyerID string
 	// Page 是从 1 开始的页码。
 	Page int
 	// PageSize 是单页记录数上限。
@@ -86,7 +88,7 @@ func (s *ListService) List(ctx context.Context, query ListQuery) (ListResult, er
 	// rows、total、err 保存订单列表查询结果及错误。
 	rows, total, err := s.repository.ListOrdersForUser(ctx, ListFilter{
 		UserID: query.UserID, CookieID: query.CookieID, Status: query.Status,
-		Search: query.Search, Limit: query.PageSize, Offset: offset,
+		Search: query.Search, BuyerID: query.BuyerID, Limit: query.PageSize, Offset: offset,
 	})
 	if err != nil {
 		return ListResult{}, err

@@ -1035,4 +1035,63 @@ describe('useChat', /* 当前回调处理聊天加载、分页、发送和实时
     expect(hook.result.current.libraryImageLoadingID).toBeNull();
     hook.unmount();
   });
+
+  test('openConversation 与 jumpToMessage 加载锚点上下文，且 returnToLatestMessages 恢复最新消息流', /* 验证跨会话/同会话锚点定位、高亮主键、历史切片保护与一键回到最新。 */ async () => {
+    // anchorMessage 是历史锚点窗口中的目标消息。
+    const anchorMessage: ChatMessage = { ...messageFixture, id: 42, message_key: 'msg-42', content: '历史锚点消息', sent_at: 50 };
+    // hook 挂载聊天主 Hook。
+    const hook = renderHook(/* 创建聊天 Hook 实例。 */ () => useChat());
+    await waitFor(/* 等待初始会话加载完成。 */ () => expect(hook.result.current.activeChatID).toBe('chat-1'));
+    await waitFor(/* 等待首屏消息加载完成。 */ () => expect(hook.result.current.messagesLoading).toBe(false));
+
+    getMessagePageMock.mockResolvedValueOnce({
+      messages: [anchorMessage],
+      has_more: true,
+      has_more_after: true,
+      anchor_message_id: 42,
+      next_cursor: 10,
+      session: sessionFixture,
+    });
+
+    act(/* 在当前会话通过 jumpToMessage 定位到历史消息 42。 */ () => {
+      hook.result.current.jumpToMessage(42);
+    });
+
+    await waitFor(/* 等待锚点消息窗口与高亮状态生效。 */ () => {
+      expect(hook.result.current.highlightedMessageID).toBe(42);
+    });
+    expect(hook.result.current.hasMoreAfter).toBe(true);
+    expect(hook.result.current.messages).toEqual([anchorMessage]);
+    expect(getMessagePageMock).toHaveBeenLastCalledWith(
+      'account-1',
+      'chat-1',
+      undefined,
+      undefined,
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      42,
+    );
+
+    // 处于历史锚点窗口时，新到达的实时消息不应直接污染历史切片内容。
+    act(/* 推送一条最新实时消息。 */ () => {
+      publishChatLiveMessage({ ...messageFixture, id: 999, message_key: 'live-999', content: '最新实时消息', sent_at: 999 });
+    });
+    expect(hook.result.current.messages).toEqual([anchorMessage]);
+
+    // 点击“回到最新消息”应重新加载最新窗口并清除锚点高亮与 hasMoreAfter。
+    getMessagePageMock.mockResolvedValueOnce({
+      messages: [messageFixture],
+      has_more: false,
+      has_more_after: false,
+      session: sessionFixture,
+    });
+    act(/* 恢复最新消息流。 */ () => {
+      hook.result.current.returnToLatestMessages();
+    });
+    await waitFor(/* 等待恢复为最新消息列表。 */ () => {
+      expect(hook.result.current.hasMoreAfter).toBe(false);
+      expect(hook.result.current.highlightedMessageID).toBeNull();
+      expect(hook.result.current.messages).toEqual([messageFixture]);
+    });
+    hook.unmount();
+  });
 });

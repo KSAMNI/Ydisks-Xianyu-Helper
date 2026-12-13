@@ -77,6 +77,8 @@ type Session struct {
 	PeerUserID string
 	// PeerName 是会话对端展示名称。
 	PeerName string
+	// BuyerNote 是该账号为会话对端保存的本地备注，不跨账号共享。
+	BuyerNote string
 	// PeerAvatar 是会话对端头像地址。
 	PeerAvatar string
 	// AccountRole 是当前账号在 RoleItemID 对应商品会话中的角色。

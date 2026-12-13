@@ -154,10 +154,12 @@ type Repository interface {
 	AppendData(ctx context.Context, cardID int64, content string) (int, error)
 	// SaleCounts 返回用户每个卡密组已确认售出的记录数，键为卡密组标识。
 	SaleCounts(ctx context.Context, userID int64) (map[int64]int64, error)
-	// ListSaleRecords 按已规范化的条件分页读取售出记录，必须以 userID 隔离。
+	// ListSaleRecords 按已规范化的条件分页读取售出记录，必须以 userID 隔离；CardID 为零时跨卡密组查询。
 	ListSaleRecords(ctx context.Context, userID int64, query SaleListQuery) (SalePage, error)
-	// AllSaleRecords 按售出先后返回卡密组的全部售出记录，供导出使用。
+	// AllSaleRecords 按售出先后返回卡密组的全部售出记录，供单卡密组导出使用。
 	AllSaleRecords(ctx context.Context, userID, cardID int64) ([]SaleRecord, error)
+	// AllSaleRecordsForExport 按已规范化条件返回全部售出记录（不分页），供跨卡密组导出使用，必须以 userID 隔离。
+	AllSaleRecordsForExport(ctx context.Context, userID int64, query SaleListQuery) ([]SaleRecord, error)
 	// SaleRecordsByOrder 返回某账号某订单已发出的全部卡密，按发出顺序排列。
 	SaleRecordsByOrder(ctx context.Context, userID int64, cookieID, orderID string) ([]SaleRecord, error)
 }

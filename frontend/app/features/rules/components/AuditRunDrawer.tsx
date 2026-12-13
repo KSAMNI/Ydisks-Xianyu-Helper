@@ -1,6 +1,7 @@
-import { X } from 'lucide-react';
+import { ExternalLink,X } from 'lucide-react';
 import React from 'react';
 import { createPortal } from 'react-dom';
+import { navigateToAppRoute } from '../../../../shared/browser/navigation';
 import { useRunTimeline } from '../auditLog';
 import { auditActionLabel,auditEventTypeLabel,auditStatusMeta } from '../auditState';
 import DeliveredCardsReveal from './DeliveredCardsReveal';
@@ -9,31 +10,53 @@ import DeliveredCardsReveal from './DeliveredCardsReveal';
 export interface AuditRunDrawerProps {
   // runId 是要查看时间线的自动化运行标识。
   runId: number;
-  // orderId 是该运行关联的订单号，存在发卡动作时用于按需查看卡密。
+  // orderId 是该运行关联的订单号，存在发卡动作时用于按需查看卡密与跳转订单详情。
   orderId: string;
   // onClose 关闭弹层；关闭后已展示的卡密明文随组件卸载清空。
   onClose: () => void;
 }
 
-// AuditRunDrawer 展示一次运行的完整行为时间线，并提供按需查看已发卡密。
+// AuditRunDrawer 展示一次运行的完整行为时间线，提供订单详情无刷新跳转及按需查看已发卡密。
 const AuditRunDrawer: React.FC<AuditRunDrawerProps> = ({ runId, orderId, onClose }) => {
   // timeline 保存该运行的事件时间线与读取状态。
   const timeline = useRunTimeline(runId);
   // events 是时间线事件，读取完成前为空。
   const events = timeline.page?.events ?? [];
+  // effectiveOrderId 优先使用外部传入订单号，缺失时回退取时间线首条带订单号事件的订单号。
+  const effectiveOrderId = orderId || events.find(/* item 是时间线中的一条审计事件。 */ item => Boolean(item.orderId))?.orderId || '';
   // delivered 表示该运行已成功执行过发卡或发货模板动作，此时才提供卡密查看入口。
   const delivered = events.some(/* event 是时间线中的一条事件。 */ event => event.status === 'success' && (event.actionType === 'send_card' || event.actionType === 'send_template'));
+
+  // handleViewOrder 关闭抽屉并无刷新跳转到订单中心自动定位该订单详情。
+  const handleViewOrder = () => {
+    if (!effectiveOrderId) return;
+    onClose();
+    navigateToAppRoute('/app/orders', { order_id: effectiveOrderId, search: effectiveOrderId });
+  };
+
   return createPortal(
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal-container" style={{ maxWidth: '40rem', maxHeight: '90vh' }} onClick={/* 当前回调阻止点击内容区时关闭弹层。 */ event => event.stopPropagation()}>
-        <div className="px-6 py-5 border-b border-gray-100 flex items-center justify-between">
+        <div className="px-6 py-5 border-b border-gray-100 flex items-center justify-between gap-3">
           <div>
             <h3 className="text-xl font-black text-gray-900">运行时间线 #{runId}</h3>
-            {orderId ? <p className="text-sm text-gray-500 mt-1">订单 {orderId}</p> : null}
+            {effectiveOrderId ? <p className="text-sm text-gray-500 mt-1">订单 {effectiveOrderId}</p> : null}
           </div>
-          <button type="button" onClick={onClose} aria-label="关闭" className="p-2 rounded-xl hover:bg-gray-100">
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-2">
+            {effectiveOrderId ? (
+              <button
+                type="button"
+                onClick={handleViewOrder}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-xs font-bold text-blue-700 transition-colors"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                查看订单详情
+              </button>
+            ) : null}
+            <button type="button" onClick={onClose} aria-label="关闭" className="p-2 rounded-xl hover:bg-gray-100">
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
         <div className="p-6 space-y-4 overflow-y-auto">
           {timeline.loading ? <p className="text-sm text-gray-500">加载中…</p> : null}
@@ -56,7 +79,7 @@ const AuditRunDrawer: React.FC<AuditRunDrawerProps> = ({ runId, orderId, onClose
               </div>
             );
           })}
-          {delivered && orderId ? <DeliveredCardsReveal orderId={orderId} /> : null}
+          {delivered && effectiveOrderId ? <DeliveredCardsReveal orderId={effectiveOrderId} /> : null}
         </div>
       </div>
     </div>,

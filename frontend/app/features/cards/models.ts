@@ -190,6 +190,8 @@ export type CardSaleStatus = 'sold' | 'reserved';
 export interface CardSaleRecord {
   /** 售出记录主键。 */
   id: number;
+  /** 所属卡密组主键；历史无关联记录为 0。 */
+  cardId: number;
   /** 已发出的卡密正文或 API 返回内容。 */
   content: string;
   /** 记录状态。 */
@@ -204,6 +206,14 @@ export interface CardSaleRecord {
   itemId: string;
   /** 买家标识。 */
   buyerId: string;
+  /** 关联自动化运行标识；非自动发货记录为 0。 */
+  runId: number;
+  /** 发出时的卡密单份成本快照，单位为分；0 表示未设置成本。 */
+  costCents: number;
+  /** 买家昵称快照，空串表示未记录。 */
+  buyerName: string;
+  /** 买家备注快照，空串表示无备注。 */
+  buyerNote: string;
   /** 确认售出的 Unix 毫秒时间；待核对记录回退为扣库存时间。 */
   soldAtMs: number;
 }
@@ -219,6 +229,33 @@ export interface CardSaleQuery {
   /** 每页数量。 */
   pageSize: number;
 }
+
+/** 全局卡密售出台账分页查询条件，支持按卡密组、账号、订单、买家、状态与时间范围检索。 */
+export interface GlobalCardSaleQuery {
+  /** 可选卡密组主键筛选；未设置或 0 表示全部卡密组。 */
+  cardId?: number;
+  /** 可选闲鱼账号标识筛选；空串表示全部账号。 */
+  accountId?: string;
+  /** 记录状态筛选，空串表示全部状态。 */
+  status: CardSaleStatus | '';
+  /** 可选订单号精确筛选。 */
+  orderId?: string;
+  /** 可选买家标识精确筛选。 */
+  buyerId?: string;
+  /** 全局检索词，可匹配卡密明文片段、订单号、买家昵称或备注、商品与卡密组名。 */
+  search: string;
+  /** 可选起始时间（Unix 秒）。 */
+  startAt?: number;
+  /** 可选结束时间（Unix 秒）。 */
+  endAt?: number;
+  /** 从 1 开始的页码。 */
+  page: number;
+  /** 每页记录条数。 */
+  pageSize: number;
+}
+
+/** 全局卡密售出台账导出筛选条件，不含分页参数。 */
+export type GlobalCardSaleExportQuery = Omit<GlobalCardSaleQuery, 'page' | 'pageSize'>;
 
 /** 一页售出记录及分页信息。 */
 export interface CardSalePage {

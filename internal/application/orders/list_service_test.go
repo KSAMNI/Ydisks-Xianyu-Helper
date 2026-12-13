@@ -33,21 +33,21 @@ func (s *listRepositoryStub) ListOrdersForUser(_ context.Context, filter ListFil
 	return s.rows, s.total, s.listErr
 }
 
-// TestListServiceNormalizesPagination 验证订单列表服务规范化分页并传递筛选条件。
+// TestListServiceNormalizesPagination 验证订单列表服务规范化分页并透传搜索词与精确买家筛选。
 func TestListServiceNormalizesPagination(t *testing.T) {
 	// repository 保存列表服务使用的数据访问替身。
 	repository := &listRepositoryStub{owned: true, rows: []OrderRow{{OrderID: "order-1"}}, total: 401}
 	// service 保存待测试的订单列表服务。
 	service := NewListService(repository)
 	// result、err 保存列表查询结果及错误。
-	result, err := service.List(context.Background(), ListQuery{UserID: 7, CookieID: "cookie-1", Search: "buyer", Page: 0, PageSize: 999})
+	result, err := service.List(context.Background(), ListQuery{UserID: 7, CookieID: "cookie-1", Search: "buyer", BuyerID: "buyer-42", Page: 0, PageSize: 999})
 	if err != nil {
 		t.Fatalf("List error=%v", err)
 	}
 	if result.Page != 1 || result.PageSize != 200 || result.TotalPages != 3 || len(result.Rows) != 1 {
 		t.Fatalf("unexpected result=%+v", result)
 	}
-	if repository.filter.Offset != 0 || repository.filter.Limit != 200 || repository.filter.Search != "buyer" {
+	if repository.filter.Offset != 0 || repository.filter.Limit != 200 || repository.filter.Search != "buyer" || repository.filter.BuyerID != "buyer-42" {
 		t.Fatalf("unexpected filter=%+v", repository.filter)
 	}
 }

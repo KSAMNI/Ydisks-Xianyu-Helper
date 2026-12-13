@@ -2,6 +2,7 @@ import type React from 'react';
 import { useLocalSessionRefresh } from './useLocalSessionRefresh';
 import { useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState } from 'react';
 import { emojiURL,renderXianyuText,xianyuEmojis } from '../../../chatEmojis';
+import { readUrlSearchParam } from '../../../shared/browser/navigation';
 import type { AccountDetail,ChatLibraryImageAsset,ChatMessage,ChatSession } from './api';
 import { confirmedOutgoingMessageFromError,deleteChatSession,getAccountDetails,getAccountRuntimeStatuses,getChatMessagePage,getChatSessionPage,loadChatLibraryImage,markChatRead,sendChatImage,sendChatMessage,uncertainOutgoingMessageFromError } from './api';
 import { publishChatUnreadStatus,subscribeToChatLiveEvents } from './liveEvents';
@@ -22,6 +23,12 @@ export type UseChatResult = ChatFeatureState & {
   pendingImage: PendingImagePreview | null;
   /** 当前选中的会话 ID。 */
   activeChatID: string;
+  /** 按账号分组的已加载本地会话缓存，供深链匹配与跨账号跳转复用。 */
+  sessionsByAccount: SessionsByAccount;
+  /** 当前消息列表是否处于历史锚点窗口且下方仍有更新消息。 */
+  hasMoreAfter: boolean;
+  /** 当前需要高亮定位的目标消息主键；未处于锚点高亮态时为 null。 */
+  highlightedMessageID: number | null;
   /** 当前账号过滤后的会话。 */
   filteredSessions: ChatSession[];
   /** 消息滚动容器引用。 */
@@ -46,6 +53,21 @@ export type UseChatResult = ChatFeatureState & {
   loadMoreContacts: () => Promise<void>;
   /** 加载更早的消息。 */
   loadOlderMessages: () => Promise<void>;
+  /** 打开指定账号与会话，支持合并检索命中的会话摘要并按消息主键锚点加载上下文。 */
+  openConversation: (
+    accountID: string,
+    chatID: string,
+    options?: {
+      /** session 是搜索或深链带回的会话摘要，合并后确保在列表中即时可见。 */
+      session?: ChatSession;
+      /** aroundMessageID 是锚点定位的目标消息主键。 */
+      aroundMessageID?: number;
+    },
+  ) => void;
+  /** 在当前会话中按消息主键加载前后上下文并定位高亮目标气泡。 */
+  jumpToMessage: (messageID: number) => void;
+  /** 从历史锚点窗口退出并恢复当前会话的最新消息流。 */
+  returnToLatestMessages: () => void;
   /** 根据滚动位置更新自动滚动策略。 */
   handleMessageScroll: () => void;
   /** 发送文本消息。 */
@@ -130,6 +152,12 @@ export const useChat = (): UseChatResult => {
   const [hasOlder, setHasOlder] = useState(false);
   // historyCursor 保存历史消息分页游标。
   const [historyCursor, setHistoryCursor] = useState<number | undefined>();
+  // hasMoreAfter 表示当前锚点消息窗口之后是否还有更新消息，用于决定是否显示“回到最新消息”。
+  const [hasMoreAfter, setHasMoreAfter] = useState(false);
+  // highlightedMessageID 保存当前锚点定位高亮的消息主键；非锚点查看时为 null。
+  const [highlightedMessageID, setHighlightedMessageID] = useState<number | null>(null);
+  // messageReloadToken 在同会话锚点切换或“回到最新消息”时递增，以重新触发消息加载副作用。
+  const [messageReloadToken, setMessageReloadToken] = useState(0);
   // contactCursors 保存各账号联系人分页游标。
   const [contactCursors, setContactCursors] = useState<Record<string, number | undefined>>({});
   // storedContactCursors 保存各账号本地联系人键集分页游标。
@@ -164,13 +192,20 @@ export const useChat = (): UseChatResult => {
   const activeChatRef = useRef('');
   // sessionsByAccountRef 保存最近一次已提交的本地会话快照，实时消息只用它判断是否允许平台补齐。
   const sessionsByAccountRef = useRef<SessionsByAccount>({});
+  // hasMoreAfterRef 供实时消息回调判断当前窗口是否处于历史锚点视图，避免把最新消息直接追加到历史切片底部。
+  const hasMoreAfterRef = useRef(false);
+  // pendingAnchorRef 保存即将由消息加载副作用消费的一次性锚点定位目标。
+  const pendingAnchorRef = useRef<{ /** accountID 是目标账号标识。 */ accountID: string; /** chatID 是目标会话标识。 */ chatID: string; /** messageID 是目标锚点消息主键。 */ messageID: number } | null>(null);
+  // pinnedChatRef 在跨账号或深链打开尚未进入首页的会话期间，防止会话列表自动回退到首条会话。
+  const pinnedChatRef = useRef<{ /** accountID 是锁定的目标账号标识。 */ accountID: string; /** chatID 是锁定的目标会话标识。 */ chatID: string } | null>(null);
   /** setActiveAccountID 处理账号切换；action 是新账号或函数更新，先清空会话身份以隔离晚到消息和同标识脏副本。 */
   const setActiveAccountID = useCallback<React.Dispatch<React.SetStateAction<string>>>(/* action 是操作者选择的账号更新。 */ action => {
     activeChatRef.current = '';
+    pinnedChatRef.current = null;
+    pendingAnchorRef.current = null;
     setActiveChatID('');
     setActiveAccountIDState(action);
   }, []);
-
   // scrollRef 指向消息滚动容器。
   const scrollRef = useRef<HTMLDivElement | null>(null);
   // scrollContextRef 保存滚动上下文。
@@ -227,6 +262,7 @@ export const useChat = (): UseChatResult => {
   }, [activeAccountID, activeChatID]);
   useLayoutEffect(/* 当前回调在浏览器处理下一条实时事件前同步已经提交的会话列表快照。 */ () => { sessionsByAccountRef.current = sessionsByAccount; }, [sessionsByAccount]);
   useEffect(/* 当前回调在切换账号或会话时清理只针对旧会话的发送状态收口提示。 */ () => { setSendNotice(''); }, [activeAccountID, activeChatID]);
+  useEffect(/* 同步历史锚点窗口标记到 ref，供实时消息回调读取。 */ () => { hasMoreAfterRef.current = hasMoreAfter; }, [hasMoreAfter]);
 
   /** applyLocalSessionPage 将accountID的本地首页与已加载sessions合并，不回退分页游标或当前已读投影。 */
   const applyLocalSessionPage = useCallback(/* accountID和sessions是已通过取消代次验证的本地会话页。 */ (accountID: string, sessions: ChatSession[]) => {
@@ -266,8 +302,16 @@ export const useChat = (): UseChatResult => {
           ? { ...session, unread_count: 0 }
           : session
       ));
-      setSessionsByAccount(/* 当前回调处理用户交互或异步状态变化。 */ current => ({ ...current, [accountID]: sessions }));
-      setContactCursors(/* 当前回调处理用户交互或异步状态变化。 */ current => ({ ...current, [accountID]: page.next_cursor }));
+      setSessionsByAccount(/* current 在首页刷新后保留通过搜索或深链打开的当前活跃历史会话，避免被第一页覆盖丢失。 */ current => {
+        // previousActive 是刷新前该账号下正在查看且未出现在第一页中的会话摘要。
+        const previousActive = accountID === activeAccountRef.current && activeChatRef.current && !sessions.some(/* session 是首页刷新返回的会话行。 */ session => session.chat_id === activeChatRef.current)
+          ? (current[accountID] || []).find(/* session 是刷新前该账号缓存的会话行。 */ session => session.chat_id === activeChatRef.current)
+          : undefined;
+        // mergedSessions 在保留活跃历史会话时与其去重合并，否则直接使用最新首页结果。
+        const mergedSessions = previousActive ? mergeChatSessions([previousActive], sessions) : sessions;
+        return { ...current, [accountID]: mergedSessions };
+      });
+      setContactCursors(/* current 更新当前账号的平台联系人下一页游标。 */ current => ({ ...current, [accountID]: page.next_cursor }));
       setStoredContactCursors(/* 当前回调写入本地联系人首页的下一键集游标。 */ current => ({ ...current, [accountID]: page.next_stored_cursor }));
       setPlatformHasMoreContacts(/* 当前回调写入平台联系人是否还有下一页。 */ current => ({ ...current, [accountID]: page.platform_has_more ?? page.has_more }));
       setStoredHasMoreContacts(/* 当前回调写入本地联系人是否还有下一页。 */ current => ({ ...current, [accountID]: page.stored_has_more ?? page.has_more }));
@@ -341,12 +385,18 @@ export const useChat = (): UseChatResult => {
         setStoredContactCursors(Object.fromEntries(sessionPages.map(/* 当前回调记录每个账号本地联系人首页的下一游标。 */ ([id, page]) => [id, page.next_stored_cursor])));
         setPlatformHasMoreContacts(Object.fromEntries(sessionPages.map(/* 当前回调记录每个账号平台联系人分页状态。 */ ([id, page]) => [id, page.platform_has_more ?? page.has_more])));
         setStoredHasMoreContacts(Object.fromEntries(sessionPages.map(/* 当前回调记录每个账号本地联系人分页状态。 */ ([id, page]) => [id, page.stored_has_more ?? page.has_more])));
-        // stored 已保存数据。
+        // deepLinkAccountID 优先尊重 URL 深链指定的有效账号，避免首屏先切到旧缓存账号再二次切换。
+        const deepLinkAccountID = readUrlSearchParam('account_id');
+        // stored 是上次记住的默认账号标识。
         const stored = window.localStorage.getItem('ydisks.chat.account.v1') || '';
-        // first 首项。
-        const first = enabled.some(/* 当前回调处理集合中的单个元素。 */ account => account.id === stored) ? stored : enabled[0]?.id || '';
+        // first 按深链账号 -> 本地记忆账号 -> 首个启用账号的顺序确定初始账号。
+        const first = enabled.some(/* account 是当前已启用的账号摘要。 */ account => account.id === deepLinkAccountID)
+          ? deepLinkAccountID
+          : enabled.some(/* account 是当前已启用的账号摘要。 */ account => account.id === stored)
+            ? stored
+            : enabled[0]?.id || '';
         setActiveAccountID(first);
-      } catch (/* loadError 表示加载错误。 */ loadError) {
+      } catch (/* loadError 保存聊天初始账号与首页会话加载失败原因。 */ loadError) {
         if (!controller.signal.aborted) setError(loadError instanceof Error ? loadError.message : '加载聊天数据失败');
       } finally {
         if (!controller.signal.aborted) setLoading(false);
@@ -394,9 +444,19 @@ export const useChat = (): UseChatResult => {
     // sessions 会话列表。
     const sessions = sessionsByAccount[activeAccountID] || [];
     if (suppressAutoSelectAccountRef.current === activeAccountID && !activeChatRef.current) return;
-    setActiveChatID(/* 当前回调处理集合中的单个元素。 */ current => sessions.some(/* 当前回调处理集合中的单个元素。 */ session => session.chat_id === current) ? current : sessions[0]?.chat_id || '');
+    setActiveChatID(/* current 在存在深链或跨账号锁定会话时保持当前选中，直到目标会话合入列表。 */ current => {
+      if (sessions.some(/* session 是当前账号已加载的会话行。 */ session => session.chat_id === current)) {
+        if (pinnedChatRef.current?.accountID === activeAccountID && pinnedChatRef.current.chatID === current) {
+          pinnedChatRef.current = null;
+        }
+        return current;
+      }
+      if (pinnedChatRef.current?.accountID === activeAccountID && pinnedChatRef.current.chatID === current) {
+        return current;
+      }
+      return sessions[0]?.chat_id || '';
+    });
   }, [activeAccountID, sessionsByAccount]);
-
   useEffect(/* 当前副作用将所有已加载账号会话的未读聚合状态回传给应用壳，红点只能在没有任何未读时消失。 */ () => {
     // loadedAccountCount 保存已成功写入会话列表状态的账号数量；初始请求尚未完成或失败时不得错误发布无未读。
     const loadedAccountCount = Object.keys(sessionsByAccount).length;
@@ -412,7 +472,7 @@ export const useChat = (): UseChatResult => {
     void reloadSessions(activeAccountID);
   }, [activeAccountID, reloadSessions]);
 
-  useEffect(/* 当前回调同步 React 副作用和资源生命周期。 */ () => {
+  useEffect(/* 根据当前账号、会话及锚点请求加载最新消息或锚点前后上下文，并按代次隔离晚到响应。 */ () => {
     if (!activeAccountID || !activeChatID) {
       // 无有效会话时也推进消息与历史分页代次，避免晚到响应恢复已清空的消息列表。
       messageSequence.current += 1;
@@ -420,7 +480,18 @@ export const useChat = (): UseChatResult => {
       olderController.current?.abort();
       skipNextMessageScrollRef.current = false;
       setMessages([]);
+      setHasMoreAfter(false);
+      setHighlightedMessageID(null);
       return;
+    }
+    // pendingAnchor 检查是否存在匹配当前会话的一次性锚点定位请求。
+    const pendingAnchor = pendingAnchorRef.current;
+    // anchorMessageID 保存本次请求需要定位的本地消息主键；普通加载时为 undefined。
+    const anchorMessageID = pendingAnchor && pendingAnchor.accountID === activeAccountID && pendingAnchor.chatID === activeChatID
+      ? pendingAnchor.messageID
+      : undefined;
+    if (anchorMessageID !== undefined) {
+      pendingAnchorRef.current = null;
     }
     // sequence 请求序号。
     const sequence = ++messageSequence.current;
@@ -429,24 +500,66 @@ export const useChat = (): UseChatResult => {
     const controller = new AbortController();
     messageController.current = controller;
     setMessagesLoading(true);
-    void getChatMessagePage(activeAccountID, activeChatID, undefined, undefined, { signal: controller.signal }).then(/* 当前回调处理用户交互或异步状态变化。 */ page => {
+    // request 区分锚点上下文加载与普通最新消息加载，保持普通请求参数与历史契约完全一致。
+    const request = anchorMessageID !== undefined
+      ? getChatMessagePage(activeAccountID, activeChatID, undefined, undefined, { signal: controller.signal }, anchorMessageID)
+      : getChatMessagePage(activeAccountID, activeChatID, undefined, undefined, { signal: controller.signal });
+    void request.then(/* page 是后端返回的消息分页或锚点窗口数据。 */ page => {
       if (!isCurrentChatRequest(messageSequence.current, sequence, controller.signal)) return;
-      // readReceipts 只确认可被平台接受的普通入站消息。
-      const readReceipts = collectChatReadReceipts(page.messages, activeChatID);
-      void markChatRead(activeAccountID, activeChatID, readReceipts, { signal: controller.signal });
+      // isHistoricalWindow 标记当前展示的是否为下方仍有更新消息的历史切片。
+      const isHistoricalWindow = Boolean(page.has_more_after);
+      if (!isHistoricalWindow) {
+        // readReceipts 只确认可被平台接受的普通入站消息。
+        const readReceipts = collectChatReadReceipts(page.messages, activeChatID);
+        void markChatRead(activeAccountID, activeChatID, readReceipts, { signal: controller.signal });
+      }
+      if (anchorMessageID !== undefined) {
+        skipNextMessageScrollRef.current = true;
+        shouldScrollToBottomRef.current = false;
+      }
       setMessages(page.messages);
       setHasOlder(page.has_more);
+      setHasMoreAfter(isHistoricalWindow);
       setHistoryCursor(page.next_cursor);
-      if (page.session) setSessionsByAccount(/* 当前回调处理集合中的单个元素。 */ current => ({ ...current, [activeAccountID]: (current[activeAccountID] || []).map(/* 当前回调处理集合中的单个元素。 */ session => session.chat_id === page.session?.chat_id ? page.session! : session) }));
-      setSessionsByAccount(/* 当前回调处理集合中的单个元素。 */ current => ({ ...current, [activeAccountID]: (current[activeAccountID] || []).map(/* 当前回调处理集合中的单个元素。 */ session => session.chat_id === activeChatID ? { ...session, unread_count: 0 } : session) }));
-    }).catch(/* 当前回调处理用户交互或异步状态变化。 */ loadError => {
+      setHighlightedMessageID(anchorMessageID !== undefined ? (page.anchor_message_id ?? anchorMessageID) : null);
+      if (page.session && page.session.account_id === activeAccountID && page.session.chat_id === activeChatID) {
+        // updatedSession 保存后端随消息页返回的最新会话摘要并同步清零当前会话未读数。
+        const updatedSession: ChatSession = { ...page.session, unread_count: 0 };
+        setSessionsByAccount(/* current 将最新会话摘要合并进列表，确保深链或历史搜索打开的会话即时可见。 */ current => ({
+          ...current,
+          [activeAccountID]: mergeChatSessions(current[activeAccountID] || [], [updatedSession]),
+        }));
+      } else {
+        setSessionsByAccount(/* current 清除当前打开会话的未读徽标。 */ current => ({
+          ...current,
+          [activeAccountID]: (current[activeAccountID] || []).map(/* session 是当前账号下待更新未读状态的会话行。 */ session => (
+            session.chat_id === activeChatID ? { ...session, unread_count: 0 } : session
+          )),
+        }));
+      }
+    }).catch(/* loadError 保存消息窗口读取失败原因。 */ loadError => {
       if (isCurrentChatRequest(messageSequence.current, sequence, controller.signal) && !isChatAbortError(loadError)) setError(loadError instanceof Error ? loadError.message : '加载消息失败');
-    }).finally(/* 当前回调处理用户交互或异步状态变化。 */ () => {
+    }).finally(/* 仅当本次消息请求仍为最新代次时关闭加载态。 */ () => {
       if (isCurrentChatRequest(messageSequence.current, sequence, controller.signal)) setMessagesLoading(false);
     });
-    return /* 当前回调处理用户交互或异步状态变化。 */ () => controller.abort();
-  }, [activeAccountID, activeChatID]);
+    return /* 会话切换、重新加载或卸载时中止在途消息请求。 */ () => controller.abort();
+  }, [activeAccountID, activeChatID, messageReloadToken]);
 
+  useEffect(/* 在锚点消息窗口渲染完成后将高亮目标气泡滚动到视口居中位置。 */ () => {
+    if (highlightedMessageID === null || messagesLoading) return undefined;
+    // frameID 保存等待 DOM 提交后执行滚动定位的动画帧句柄。
+    const frameID = requestAnimationFrame(/* 查找带有 data-message-id 的目标气泡并居中滚动。 */ () => {
+      // container 是当前消息列表滚动容器。
+      const container = scrollRef.current;
+      if (!container) return;
+      // target 是与高亮主键匹配的消息气泡节点。
+      const target = container.querySelector(`[data-message-id="${highlightedMessageID}"]`);
+      if (target && typeof target.scrollIntoView === 'function') {
+        target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    });
+    return /* 锚点变更或卸载时取消尚未执行的滚动定位动画帧。 */ () => cancelAnimationFrame(frameID);
+  }, [highlightedMessageID, messages, messagesLoading]);
   useEffect(/* 当前回调同步 React 副作用和资源生命周期。 */ () => {
     contactController.current?.abort();
     contactSequence.current += 1;
@@ -570,7 +683,7 @@ export const useChat = (): UseChatResult => {
         unread_count: message.direction === 'incoming' && message.message_type !== 'system' && (activeAccountRef.current !== accountID || activeChatRef.current !== message.chat_id) ? row.unread_count + 1 : row.unread_count,
       } : row).sort(/* a、b 保存参与时间倒序比较的两条会话行。 */ (a, b) => b.last_message_at - a.last_message_at) };
     });
-    if (activeAccountRef.current === accountID && activeChatRef.current === message.chat_id) {
+    if (activeAccountRef.current === accountID && activeChatRef.current === message.chat_id && !hasMoreAfterRef.current) {
       setMessages(/* 当前回调合并实时消息并同步后续入站消息确认的出站已读状态。 */ current => markOutgoingMessagesReadByIncoming(mergeLiveMessage(current, message), message));
       if (message.direction === 'incoming' && message.message_type !== 'system') {
         // readReceipts 为当前实时消息生成平台要求的会话读取回执。
@@ -869,6 +982,8 @@ export const useChat = (): UseChatResult => {
 				setMessagesLoading(false);
 				setOlderLoading(false);
 				setHasOlder(false);
+				setHasMoreAfter(false);
+				setHighlightedMessageID(null);
 				setHistoryCursor(undefined);
 				setPendingImage(null);
 				setRetryText(null);
@@ -921,10 +1036,64 @@ export const useChat = (): UseChatResult => {
 		setSendNotice(notice);
 	}, []);
 
+	/** openConversation 切换到指定账号与会话，按需合并会话摘要并触发锚点定位加载。 */
+	const openConversation = useCallback(/* accountID、chatID 与可选 options 指定目标会话及锚点消息。 */ (
+		// accountID 是目标会话归属的闲鱼账号标识。
+		accountID: string,
+		// chatID 是要打开的目标聊天会话标识。
+		chatID: string,
+		// options 可附带已知会话摘要与锚点消息主键。
+		options?: {
+			/** session 是搜索结果或深链带回的会话摘要，用于即时合并到目标账号列表。 */
+			session?: ChatSession;
+			/** aroundMessageID 是需要加载上下文并高亮定位的消息主键。 */
+			aroundMessageID?: number;
+		},
+	): void => {
+		if (!accountID || !chatID) return;
+		if (options?.session) {
+			// mergedSession 保存已清零未读数的目标会话摘要，防止跨账号切入后瞬间闪现红点。
+			const mergedSession: ChatSession = { ...options.session, unread_count: 0 };
+			setSessionsByAccount(/* current 将搜索命中或深链会话合并到目标账号列表，确保左侧列表即时可见。 */ current => ({
+				...current,
+				[accountID]: mergeChatSessions(current[accountID] || [], [mergedSession]),
+			}));
+		}
+		pinnedChatRef.current = { accountID, chatID };
+		pendingAnchorRef.current = options?.aroundMessageID !== undefined
+			? { accountID, chatID, messageID: options.aroundMessageID }
+			: null;
+		// sameConversation 判断目标会话是否与当前已打开会话完全相同，相同时需手动递增 reloadToken 触发加载。
+		const sameConversation = activeAccountRef.current === accountID && activeChatRef.current === chatID;
+		activeAccountRef.current = accountID;
+		activeChatRef.current = chatID;
+		setActiveAccountIDState(accountID);
+		setActiveChatID(chatID);
+		if (sameConversation) {
+			setMessageReloadToken(/* current 递增重载序号以在同一会话内执行锚点定位或恢复最新窗口。 */ current => current + 1);
+		}
+	}, []);
+
+	/** jumpToMessage 在当前打开的会话内按消息主键加载前后上下文并高亮定位目标气泡。 */
+	const jumpToMessage = useCallback(/* messageID 是会内搜索命中的消息主键。 */ (messageID: number): void => {
+		if (!activeAccountRef.current || !activeChatRef.current) return;
+		openConversation(activeAccountRef.current, activeChatRef.current, { aroundMessageID: messageID });
+	}, [openConversation]);
+
+	/** returnToLatestMessages 退出历史锚点窗口，恢复当前会话最新消息流并滚动到底部。 */
+	const returnToLatestMessages = useCallback(/* 用户点击底部“回到最新消息”按钮时调用。 */ (): void => {
+		if (!activeAccountRef.current || !activeChatRef.current) return;
+		pendingAnchorRef.current = null;
+		shouldScrollToBottomRef.current = true;
+		setHasMoreAfter(false);
+		setHighlightedMessageID(null);
+		setMessageReloadToken(/* current 递增重载序号以重新拉取当前会话最新一页消息。 */ current => current + 1);
+	}, []);
+
   return {
-    accounts, activeAccountID, activeSessions, selectedSession, activeAccount, messages, search, unreadOnly, draft, loading, messagesLoading, olderLoading, hasOlder, contactsLoading, hasMoreContacts: platformHasMoreContacts[activeAccountID] === true || storedHasMoreContacts[activeAccountID] === true, emojiOpen, sending, error, sendNotice, liveState, pendingImage, libraryImageOpen, setLibraryImageOpen, libraryImageLoadingID,
+    accounts, activeAccountID, activeSessions, sessionsByAccount, selectedSession, activeAccount, messages, search, unreadOnly, draft, loading, messagesLoading, olderLoading, hasOlder, hasMoreAfter, highlightedMessageID, contactsLoading, hasMoreContacts: platformHasMoreContacts[activeAccountID] === true || storedHasMoreContacts[activeAccountID] === true, emojiOpen, sending, error, sendNotice, liveState, pendingImage, libraryImageOpen, setLibraryImageOpen, libraryImageLoadingID,
     activeChatID, filteredSessions, scrollRef, imageInputRef, setActiveAccountID, setActiveChatID, setSearch, setUnreadOnly, setDraft, setEmojiOpen,
-		reloadSessions, loadMoreContacts, loadOlderMessages, handleMessageScroll, handleSend, handleQuickReply, handleImage, handlePastedImages, confirmSendImage, closeImagePreview, handleLibraryImage, retrySend, retryAvailable: Boolean(retryText || retryImage), deletingChatID, deleteError, deleteConversation, clearDeleteError, acceptOutgoingMessage, unreadForAccount,
+		reloadSessions, loadMoreContacts, loadOlderMessages, openConversation, jumpToMessage, returnToLatestMessages, handleMessageScroll, handleSend, handleQuickReply, handleImage, handlePastedImages, confirmSendImage, closeImagePreview, handleLibraryImage, retrySend, retryAvailable: Boolean(retryText || retryImage), deletingChatID, deleteError, deleteConversation, clearDeleteError, acceptOutgoingMessage, unreadForAccount,
     emojiURL, xianyuEmojis, renderXianyuText, formatClock, messageTime,
   };
 };

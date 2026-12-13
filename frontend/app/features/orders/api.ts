@@ -152,13 +152,44 @@ export const getOrders = async (
   };
 };
 
-// getOrderDetail 读取订单详情。
-export const getOrderDetail = async (orderId: string): Promise<{ /** success 表示是否成功。 */ success: boolean; /** data 表示数据。 */ data?: OrderDTOResponse }> => {
+// orderFromDetailDTO 将单笔订单详情 DTO 归一化为订单列表与详情弹窗共用的 Order UI 模型。
+export const orderFromDetailDTO = (
+  // dto 是单订单详情接口返回的结构化订单对象。
+  dto: OrderDTOResponse,
+): Order => ({
+  id: dto.order_id,
+  order_id: dto.order_id,
+  cookie_id: dto.cookie_id,
+  item_id: dto.item_id,
+  item_title: dto.item_title,
+  item_image: dto.item_image,
+  buyer_id: dto.buyer_id,
+  chat_id: dto.chat_id,
+  spec_name: dto.spec_name,
+  spec_value: dto.spec_value,
+  quantity: Number(dto.quantity || 1),
+  amount: dto.amount,
+  order_status: normalizeOrderStatus(dto.order_status),
+  status: normalizeOrderStatus(dto.status || dto.order_status),
+  receiver_name: dto.receiver_name,
+  receiver_phone: dto.receiver_phone,
+  receiver_address: dto.receiver_address,
+  created_at: dto.created_at,
+  updated_at: dto.updated_at,
+});
+
+// getOrderDetail 读取订单详情；options 允许调用方在页面切换或新深链到来时取消旧请求。
+export const getOrderDetail = async (
+  // orderId 是待读取的平台订单号。
+  orderId: string,
+  // options 控制单笔订单详情请求的超时与取消信号。
+  options?: RequestControlOptions,
+): Promise<{ /** success 表示是否成功。 */ success: boolean; /** data 表示数据。 */ data?: OrderDTOResponse }> => {
   // result 接口响应结果，用于当前 API 处理流程。
   const result = await runContractRequest(/* signal 是本次订单详情请求的超时与取消控制信号。 */ signal => contractClient.GET('/api/v1/orders/{order_id}', {
     params: { path: { order_id: orderId } },
     signal,
-  }));
+  }), options);
   // data 是将可选 transport 字段归一为 UI 模型稳定字符串/布尔值后的订单详情。
   const data: OrderDTOResponse = {
     ...result.data,
@@ -177,7 +208,6 @@ export const getOrderDetail = async (orderId: string): Promise<{ /** success 表
     data
   };
 };
-
 // updateOrder 更新订单。
 export const updateOrder = async (orderId: string, data: Partial<Order>): Promise<OperationResponse> => {
   return runContractRequest(/* signal 是本次订单更新请求的超时与取消控制信号。 */ signal => contractClient.PUT('/api/v1/orders/{order_id}', {
@@ -364,6 +394,12 @@ export const getOrderDeliveredCards = async (orderId: string, options?: RequestC
   }), options);
   return result.data.map(/* item 是一条传输层售出记录。 */ item => ({
     id: item.id,
+    cardId: item.card_id ?? 0,
+    orderId: item.order_id || orderId,
+    runId: item.run_id ?? 0,
+    costCents: item.cost_cents ?? 0,
+    buyerName: item.buyer_name ?? '',
+    buyerNote: item.buyer_note ?? '',
     content: item.content,
     status: item.status === 'sold' ? 'sold' : 'reserved',
     cardName: item.card_name,

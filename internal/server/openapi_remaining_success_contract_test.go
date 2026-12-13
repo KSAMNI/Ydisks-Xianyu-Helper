@@ -778,6 +778,21 @@ func testOpenAPIAccountTaskRunSuccess(t *testing.T) {
 // contractChatPort 是只返回确定性消息的聊天 HTTP 应用端口。
 type contractChatPort struct{}
 
+// SearchChat 返回确定的空本地命中；匿名参数保留端口签名，无平台副作用。
+func (contractChatPort) SearchChat(context.Context, chatapp.SearchQuery) (chatapp.SearchResult, error) {
+	return chatapp.SearchResult{}, nil
+}
+
+// SearchConversationMessages 返回空本地消息命中；匿名参数保留端口签名。
+func (contractChatPort) SearchConversationMessages(context.Context, int64, string, string, string, int) ([]chatapp.Message, error) {
+	return nil, nil
+}
+
+// ListStoredMessagesAround 默认拒绝不存在的本地锚点；匿名参数保留端口签名。
+func (contractChatPort) ListStoredMessagesAround(context.Context, int64, string, string, int64, int) (chatapp.MessageWindow, error) {
+	return chatapp.MessageWindow{}, chatapp.ErrChatSessionNotFound
+}
+
 // SendingAvailable 报告测试端口支持文字发送。
 func (contractChatPort) SendingAvailable() bool { return true }
 

@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-import { cleanup,fireEvent,render,screen,waitFor } from '@testing-library/react';
+import { act,cleanup,fireEvent,render,screen,waitFor } from '@testing-library/react';
 import React from 'react';
 import { afterEach,beforeEach,describe,expect,test,vi } from 'vitest';
+import { navigateToAppRoute } from '../../../../shared/browser/navigation';
 import type { Order } from '../api';
-
 // orderListMocks 保存订单页面测试使用的 Hook、API 和子组件替身。
 const orderListMocks = vi.hoisted(/* orderListMockFactory 创建订单页面共享替身。 */ () => ({
   orders: [] as Order[],
@@ -18,12 +18,21 @@ const orderListMocks = vi.hoisted(/* orderListMockFactory 创建订单页面共�
   manualShipOrder: vi.fn(),
   updateOrder: vi.fn(),
   deleteOrder: vi.fn(),
+  getOrderDetail: vi.fn(),
   getOrderDeliveredCards: vi.fn(),
   getOwnershipApproval: vi.fn(),
   approveOwnership: vi.fn(),
   revokeOwnershipApproval: vi.fn(),
   sendReviewGift: vi.fn(),
 }));
+vi.mock('../../../../shared/browser/navigation', /* navMockFactory 保留真实的 URL 读写与清理工具，仅拦截跨页跳转。 */ async (/* importOriginal 用于加载原始 navigation 模块。 */ importOriginal) => {
+  // actual 是真实的 navigation 工具模块。
+  const actual = await importOriginal<typeof import('../../../../shared/browser/navigation')>();
+  return {
+    ...actual,
+    navigateToAppRoute: vi.fn(),
+  };
+});
 
 vi.mock('../hooks', /* ordersHooksMockFactory 提供订单查询与导入 Hook 替身。 */ () => ({
   useOrderQuery: /* useOrderQueryMock 返回订单页面固定查询状态。 */ () => ({
@@ -54,6 +63,8 @@ vi.mock('../api', /* ordersApiMockFactory 提供订单页面动作 API 替身。
   manualShipOrder: orderListMocks.manualShipOrder,
   updateOrder: orderListMocks.updateOrder,
   deleteOrder: orderListMocks.deleteOrder,
+  getOrderDetail: orderListMocks.getOrderDetail,
+  orderFromDetailDTO: /* dto 是测试单订单详情对象，直接映射为 Order。 */ (dto: Record<string, unknown>) => ({ ...dto, id: dto.order_id, quantity: Number(dto.quantity || 1) }),
   getOrderDeliveredCards: orderListMocks.getOrderDeliveredCards,
   getOrderRefreshJob: vi.fn(),
   orderSyncErrorMessage: /* error 是本地动作失败，fallback 是无异常说明时的兜底。 */ (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback,
@@ -62,7 +73,6 @@ vi.mock('../api', /* ordersApiMockFactory 提供订单页面动作 API 替身。
   revokeOwnershipApproval: orderListMocks.revokeOwnershipApproval,
   sendReviewGift: orderListMocks.sendReviewGift,
 }));
-
 vi.mock('../components/OrderFilterBar', /* filterBarMockFactory 提供订单筛选栏替身。 */ () => {
   // OrderFilterBarMock 暴露筛选栏的状态切换和输入事件。
   const OrderFilterBarMock: React.FC<any> = (props /* props 表示筛选栏状态和事件回调。 */) => (
@@ -72,7 +82,7 @@ vi.mock('../components/OrderFilterBar', /* filterBarMockFactory 提供订单筛�
         <option value="">全部账号</option>
         <option value="account-1">主账号</option>
       </select>
-      <input placeholder="搜索订单号/商品/买家..." value={props.searchText} onChange={/* searchAction 修改订单搜索词。 */ event => props.onSearchChange(event.target.value)} />
+      <input placeholder="搜索订单号、商品、买家、已发卡密或买家备注" value={props.searchText} onChange={/* searchAction 修改订单搜索词。 */ event => props.onSearchChange(event.target.value)} />
     </div>
   );
   return { OrderFilterBar: OrderFilterBarMock };
@@ -94,10 +104,11 @@ const orderFixture: Order = {
   item_image: '',
   item_price: '10.00',
   buyer_id: 'buyer-1',
+  chat_id: 'chat-1',
   spec_name: '颜色',
   spec_value: '红',
-  quantity: 2,
   amount: '20.00',
+  quantity: 2,
   status: 'pending_ship',
   receiver_name: '收货人',
   receiver_phone: '13800000000',
@@ -106,10 +117,12 @@ const orderFixture: Order = {
 };
 
 describe('OrderList 页面组合行为', /* 当前回调验证订单筛选、编辑、发货、同步、删除和分页流程。 */ () => {
-  beforeEach(/* 当前回调重置订单页面 API、Hook 状态和浏览器提示替身。 */ () => {
+  beforeEach(/* 当前回调重置订单页面 API、Hook 状态、地址栏和浏览器提示替身。 */ () => {
     vi.clearAllMocks();
+    window.history.replaceState({}, '', '/app/orders');
     orderListMocks.orders = [orderFixture];
     orderListMocks.loadOrders.mockResolvedValue(undefined);
+    orderListMocks.getOrderDetail.mockResolvedValue({ success: true, data: undefined });
     orderListMocks.getOwnershipApproval.mockResolvedValue(null);
     orderListMocks.approveOwnership.mockResolvedValue({ order_id: 'order-1', target_cookie_id: 'account-1', approved_at: 1 });
     orderListMocks.revokeOwnershipApproval.mockResolvedValue({ success: true });
@@ -138,9 +151,8 @@ describe('OrderList 页面组合行为', /* 当前回调验证订单筛选、编
 
     fireEvent.change(screen.getByLabelText('按账号筛选订单'), { target: { value: 'account-1' } });
     expect(orderListMocks.setAccountFilter).toHaveBeenCalledWith('account-1');
-    fireEvent.change(screen.getByPlaceholderText('搜索订单号/商品/买家...'), { target: { value: 'order-1' } });
+    fireEvent.change(screen.getByPlaceholderText('搜索订单号、商品、买家、已发卡密或买家备注'), { target: { value: 'order-1' } });
     expect(orderListMocks.setSearchText).toHaveBeenCalledWith('order-1');
-
     fireEvent.click(screen.getByText('从闲鱼同步'));
     await waitFor(/* syncAssertion 等待订单同步 API 完成并确认状态监听已接入。 */ () => expect(orderListMocks.syncOrders).toHaveBeenCalledWith(undefined, 'all', expect.objectContaining({ onStatus: expect.any(Function) })));
     expect(orderListMocks.loadOrders).toHaveBeenCalled();
@@ -221,9 +233,50 @@ describe('OrderList 页面组合行为', /* 当前回调验证订单筛选、编
 
 test('本地刷新按钮明确区分平台同步且不会创建后台任务', /* 验证刷新入口只调用本地列表动作。 */ () => {
   vi.clearAllMocks();
+  window.history.replaceState({}, '', '/app/orders');
   render(<OrderList />);
   fireEvent.click(screen.getByRole('button', { name: '刷新当前列表' }));
   expect(orderListMocks.refreshOrders).toHaveBeenCalledTimes(1);
   expect(orderListMocks.syncOrders).not.toHaveBeenCalled();
+  cleanup();
+});
+
+test('订单详情弹窗提供自动化日志与联系买家无刷新跳转，并消费 URL 深链参数', /* 验证订单详情四向跳转与深链定位。 */ async () => {
+  vi.clearAllMocks();
+  // navigateMock 引用被拦截的跨页跳转函数。
+  const navigateMock = vi.mocked(navigateToAppRoute);
+  orderListMocks.orders = [orderFixture];
+  orderListMocks.getOrderDeliveredCards.mockResolvedValue([]);
+  orderListMocks.getOwnershipApproval.mockResolvedValue(null);
+  window.history.replaceState({}, '', '/app/orders?order_id=order-1&search=order-1');
+
+  render(<OrderList />);
+  await waitFor(/* 等待深链自动打开订单详情弹窗。 */ () => expect(screen.getByText('订单详情')).toBeTruthy());
+  expect(orderListMocks.setSearchText).toHaveBeenCalledWith('order-1');
+  expect(window.location.search).toBe('');
+
+  fireEvent.click(screen.getByRole('button', { name: '自动化日志' }));
+  expect(navigateMock).toHaveBeenLastCalledWith('/app/rules', { tab: 'logs', order_id: 'order-1' });
+
+  fireEvent.click(screen.getByTitle('查看详情'));
+  await waitFor(/* 等待再次打开订单详情弹窗。 */ () => expect(screen.getByRole('button', { name: '联系买家' })).toBeTruthy());
+  fireEvent.click(screen.getByRole('button', { name: '联系买家' }));
+  expect(navigateMock).toHaveBeenLastCalledWith('/app/chat', {
+    account_id: 'account-1',
+    buyer_id: 'buyer-1',
+    chat_id: 'chat-1',
+  });
+
+  // 模拟 popstate 深链指向当前页未包含的订单，验证单订单详情回退。
+  orderListMocks.getOrderDetail.mockResolvedValueOnce({
+    success: true,
+    data: { ...orderFixture, order_id: 'order-remote', buyer_id: 'buyer-remote', quantity: '1', order_status: 'shipped', status: 'shipped' },
+  });
+  act(/* 通过 popstate 触发远端订单深链。 */ () => {
+    window.history.pushState({}, '', '/app/orders?order_id=order-remote');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  });
+  await waitFor(/* 等待单订单详情拉取并展示远端订单号。 */ () => expect(screen.getByText('order-remote')).toBeTruthy());
+  expect(window.location.search).toBe('');
   cleanup();
 });

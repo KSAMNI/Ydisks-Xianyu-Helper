@@ -209,33 +209,15 @@ func (s *Service) RecordConversationPage(ctx context.Context, accountID, myID st
 	return page, nil
 }
 
-// invalidNicknames 保存不能作为买家真实昵称持久化的系统展示文本。
-var invalidNicknames = map[string]struct{}{
-	"交易消息": {}, "系统消息": {}, "卡片消息": {}, "我完成了评价": {}, "对方完成了评价": {},
-	"快给ta一个评价吧～": {}, "卖家已发货": {}, "买家已付款": {}, "买家已确认收货": {},
-	"等待您发货": {}, "超时未付款，系统关闭了订单": {}, "邀您填写售后问卷": {},
-}
-
-// ValidNickname 封装有效Nickname业务协调。
+// ValidNickname 判断 value 是否为可用于完整昵称补全的真实名称；脱敏、系统提示及纯数字标识不作为补全候选。
 func ValidNickname(value string) bool {
 	value = strings.TrimSpace(value)
-	if value == "" {
+	if db.BuyerNamePriority(value) != 2 {
 		return false
 	}
-	if strings.Contains(value, "***") {
-		return false
-	}
-	if // err 用于本次流程后续判断的err
-	_, err := strconv.ParseUint(value, 10, 64); err == nil {
-		return false
-	}
-	// trimmed 用于本次流程后续判断的trimmed
-	trimmed := strings.TrimSuffix(strings.TrimPrefix(value, "["), "]")
-	if // invalid 用于本次流程后续判断的invalid
-	_, invalid := invalidNicknames[trimmed]; invalid {
-		return false
-	}
-	return !strings.Contains(value, "发来一条新消息")
+	// numericErr 是纯数字平台标识解析结果；成功说明它不是完整昵称。
+	_, numericErr := strconv.ParseUint(value, 10, 64)
+	return numericErr != nil
 }
 
 // cleanNilString 封装cleanNilString业务协调。
@@ -328,7 +310,7 @@ func (s *Service) RecordIncoming(ctx context.Context, in Incoming) (*db.ChatMess
 	}
 	// session 用于本次流程后续判断的会话
 	session := db.ChatSession{CookieID: in.AccountID, ChatID: in.ChatID, BuyerID: in.BuyerID,
-		BuyerName: in.BuyerName, BuyerAvatar: extractString(in.Raw, "avatar", "avatarUrl", "senderAvatar"),
+		BuyerName: db.NormalizeBuyerName(in.BuyerName), BuyerAvatar: extractString(in.Raw, "avatar", "avatarUrl", "senderAvatar"),
 		ItemID: in.ItemID, ItemTitle: extractString(in.Raw, "itemTitle", "title"), ItemImageURL: extractString(in.Raw, "itemMainPic", "itemImage", "itemImageUrl")}
 	// roleRepository 是可选的本地角色仓储；生产实现具备该能力，轻量测试替身可保持 unknown。
 	roleRepository, roleSupported := s.repository.(sessionRoleRepository)

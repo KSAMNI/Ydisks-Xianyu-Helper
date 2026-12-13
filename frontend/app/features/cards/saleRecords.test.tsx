@@ -21,7 +21,7 @@ const downloadMock = vi.mocked(downloadBlob);
 
 // pageOf 构造一页只含一条记录的测试结果。
 const pageOf = (content: string, totalPages = 1): CardSalePage => ({
-  records: [{ id: 1, content, status: 'sold', cardName: '组A', cookieId: 'c1', orderId: 'o1', itemId: 'i1', buyerId: 'b1', soldAtMs: 1000 }],
+  records: [{ id: 1, cardId: 7, content, status: 'sold', cardName: '组A', cookieId: 'c1', orderId: 'o1', itemId: 'i1', buyerId: 'b1', runId: 12, costCents: 350, buyerName: '买家甲', buyerNote: '老客', soldAtMs: 1000 }],
   total: 1,
   totalPages,
 });

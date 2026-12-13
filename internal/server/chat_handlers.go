@@ -236,6 +236,24 @@ func (s *Server) listChatMessages(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "缺少 chat_id")
 		return
 	}
+	// anchorText 是可选本地消息定位参数，空串保留原分页行为。
+	anchorText := r.URL.Query().Get("around_message_id")
+	if anchorText != "" {
+		// anchorID、parseErr 保存锚点本地主键和输入解析错误。
+		anchorID, parseErr := strconv.ParseInt(anchorText, 10, 64)
+		if parseErr != nil || anchorID <= 0 {
+			writeErr(w, http.StatusBadRequest, "消息锚点必须为正整数")
+			return
+		}
+		// window、windowErr 是纯本地上下文与读取错误，分支提前返回以阻断平台刷新。
+		window, windowErr := s.chatApplication().ListStoredMessagesAround(r.Context(), sess.UserID, accountID, chatID, anchorID, atoiDefault(r.URL.Query().Get("limit"), 40))
+		if windowErr != nil {
+			writeChatSearchError(w, windowErr)
+			return
+		}
+		writeJSON(w, http.StatusOK, chatMessagePageResponse{Messages: newChatMessageDTOsFromApplication(window.Messages), Session: newChatSessionDTOFromApplication(window.Session), HasMore: window.HasMoreBefore, HasMoreAfter: &window.HasMoreAfter, AnchorMessageID: window.AnchorMessageID})
+		return
+	}
 	// beforeID 用于本次流程后续判断的beforeID
 	beforeID, _ := strconv.ParseInt(r.URL.Query().Get("before_id"), 10, 64)
 	// cursor 用于本次流程后续判断的游标

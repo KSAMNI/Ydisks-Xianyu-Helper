@@ -1,14 +1,18 @@
 import {
   AccountDetail,
+  ChatBuyerDeliveredCard,
   ChatBuyerNote,
+  ChatBuyerOrder,
   ChatItem,
   ChatItemPage,
   ChatMessage,
   ChatQuickReply,
+  ChatSearchResult,
+  ChatSearchScope,
   ChatSession,
   ManualRuleRunResult,
   ManualTriggerRule,
-  OperationResponse
+  OperationResponse,
 } from './models';
 import { contractClient, contractMultipartBody, runContractRequest } from '../../../shared/api-contract/client';
 import { collectionFrom } from '../../../shared/http/contract';
@@ -101,25 +105,54 @@ export const confirmedOutgoingMessageFromError = (error: unknown): ChatMessage |
 
 export interface ChatMessagePage {
 	/** messages 表示聊天消息列表。 */ messages: ChatMessage[];
-	/** has_more 表示是否存在更多数据。 */ has_more: boolean;
-	/** next_cursor 表示下一页游标。 */ next_cursor?: number;
-	/** session 表示会话。 */ session?: ChatSession;
+	/** has_more 表示是否存在更早的历史消息。 */ has_more: boolean;
+	/** next_cursor 表示更早消息的下一页游标。 */ next_cursor?: number;
+	/** session 表示后端随消息页一并返回的最新会话摘要。 */ session?: ChatSession;
+	/** has_more_after 表示当前锚点窗口之后是否还有更新的消息，用于展示“回到最新消息”。 */ has_more_after?: boolean;
+	/** anchor_message_id 表示锚点窗口定位的目标消息主键。 */ anchor_message_id?: number;
 }
 
-// getChatMessagePage 分页读取聊天消息。
-export const getChatMessagePage = async (accountId: string, chatId: string, cursor?: number, beforeId?: number, options?: RequestControlOptions): Promise<ChatMessagePage> => {
-	// result 接口响应结果，用于当前 API 处理流程。
+// getChatMessagePage 分页或按消息锚点读取聊天消息窗口。
+export const getChatMessagePage = async (
+	// accountId 是目标会话归属的闲鱼账号标识。
+	accountId: string,
+	// chatId 是目标聊天会话标识。
+	chatId: string,
+	// cursor 是更早平台历史消息的分页游标。
+	cursor?: number,
+	// beforeId 是更早本地消息的键集游标。
+	beforeId?: number,
+	// options 提供本次消息读取的超时与取消控制信号。
+	options?: RequestControlOptions,
+	// aroundMessageId 是本地锚点切片定位的目标消息主键；提供时只读取本地前后上下文。
+	aroundMessageId?: number,
+): Promise<ChatMessagePage> => {
+	// query 构造消息接口的查询参数，仅在显式提供锚点主键时携带 around_message_id。
+	const query = aroundMessageId !== undefined
+		? { account_id: accountId, chat_id: chatId, cursor, before_id: beforeId, around_message_id: aroundMessageId }
+		: { account_id: accountId, chat_id: chatId, cursor, before_id: beforeId };
+	// response 保存契约客户端返回的消息分页或锚点窗口载荷。
 	const response = await runContractRequest(/* signal 是本次聊天消息分页请求的超时与取消控制信号。 */ signal => contractClient.GET('/api/v1/chat/messages', {
-		params: { query: { account_id: accountId, chat_id: chatId, cursor, before_id: beforeId } },
+		params: { query },
 		signal,
 	}), options);
 	return response;
 };
 
-// getChatMessages 读取聊天消息列表。
-export const getChatMessages = async (accountId: string, chatId: string, beforeId?: number, options?: RequestControlOptions): Promise<ChatMessage[]> =>
-	(await getChatMessagePage(accountId, chatId, undefined, beforeId, options)).messages;
-
+// getChatMessages 读取聊天消息列表，支持按游标或消息锚点获取上下文。
+export const getChatMessages = async (
+	// accountId 是目标会话归属的闲鱼账号标识。
+	accountId: string,
+	// chatId 是目标聊天会话标识。
+	chatId: string,
+	// beforeId 是向上加载更早本地消息时的游标主键。
+	beforeId?: number,
+	// options 提供本次消息读取的超时与取消控制信号。
+	options?: RequestControlOptions,
+	// aroundMessageId 是按消息锚点读取前后上下文时指定的消息主键。
+	aroundMessageId?: number,
+): Promise<ChatMessage[]> =>
+	(await getChatMessagePage(accountId, chatId, undefined, beforeId, options, aroundMessageId)).messages;
 /** 查询当前账号可复用的人工快捷回复。 */
 export const getChatQuickReplies = async (accountId: string, options?: RequestControlOptions): Promise<ChatQuickReply[]> => {
   // response 保存契约客户端返回的快捷回复列表 DTO，随后转换为 feature UI 模型。
@@ -341,4 +374,163 @@ export const runAutomationRuleManually = async (
     signal,
   }), options);
   return { success: response.success, sent: response.sent, message: response.message };
+};
+
+/**
+ * searchChat 在本地已同步的会话摘要、买家备注、订单关联和历史消息中执行零平台请求搜索。
+ * 未指定 accountId 时跨当前登录用户拥有的全部账号检索。
+ */
+export const searchChat = async (
+  // params 是本地全量聊天搜索的关键词、账号范围与条数上限参数。
+  params: {
+    /** q 是待匹配的本地搜索关键词。 */
+    q: string;
+    /** accountId 限定搜索单个账号；省略或空串时跨全部账号检索。 */
+    accountId?: string;
+    /** scope 限定搜索会话摘要、聊天记录或全部。 */
+    scope?: ChatSearchScope;
+    /** limit 限制会话与消息各自返回的最大条数。 */
+    limit?: number;
+  },
+  // options 提供本次本地搜索的超时与取消控制信号。
+  options?: RequestControlOptions,
+): Promise<ChatSearchResult> => {
+  // response 保存契约客户端返回的本地聊天搜索结果 DTO。
+  const response = await runContractRequest(/* signal 是本次本地全量聊天搜索请求的取消与超时信号。 */ signal => contractClient.GET('/api/v1/chat/search', {
+    params: {
+      query: {
+        q: params.q,
+        account_id: params.accountId || undefined,
+        scope: params.scope,
+        limit: params.limit,
+      },
+    },
+    signal,
+  }), options);
+  // sessionHits 将后端会话命中数组归一化为稳定的 UI 模型列表。
+  const sessionHits = Array.isArray(response.sessions)
+    ? response.sessions.map(/* hit 是当前待归一化的会话搜索命中项。 */ hit => ({
+      session: hit.session,
+      matched_fields: Array.isArray(hit.matched_fields) ? hit.matched_fields : [],
+    }))
+    : [];
+  // messageHits 将后端消息命中数组归一化为稳定的 UI 模型列表。
+  const messageHits = Array.isArray(response.messages)
+    ? response.messages.map(/* hit 是当前待归一化的消息搜索命中项。 */ hit => ({
+      message: hit.message,
+      session: hit.session,
+    }))
+    : [];
+  return { sessions: sessionHits, messages: messageHits };
+};
+
+/**
+ * searchConversationMessages 在单个本地会话的历史消息中搜索关键词，返回命中消息列表供锚点跳转。
+ */
+export const searchConversationMessages = async (
+  // params 是会话内搜索所需的账号、会话标识、关键词与结果上限。
+  params: {
+    /** accountId 是目标会话归属的闲鱼账号标识。 */
+    accountId: string;
+    /** chatId 是待检索的目标会话标识。 */
+    chatId: string;
+    /** q 是会话内待匹配的关键词。 */
+    q: string;
+    /** limit 限制单次返回的最大命中消息数。 */
+    limit?: number;
+  },
+  // options 提供本次会话内搜索的超时与取消控制信号。
+  options?: RequestControlOptions,
+): Promise<ChatMessage[]> => {
+  // response 保存契约客户端返回的会话内消息命中集合。
+  const response = await runContractRequest(/* signal 是本次会内消息搜索请求的取消与超时信号。 */ signal => contractClient.GET('/api/v1/chat/messages/search', {
+    params: {
+      query: {
+        account_id: params.accountId,
+        chat_id: params.chatId,
+        q: params.q,
+        limit: params.limit,
+      },
+    },
+    signal,
+  }), options);
+  return Array.isArray(response.messages) ? response.messages : [];
+};
+
+/**
+ * getBuyerOrders 读取指定账号与买家在本地已同步的近期订单，用于聊天侧订单速查面板。
+ */
+export const getBuyerOrders = async (
+  // accountId 是当前聊天会话归属的闲鱼账号标识。
+  accountId: string,
+  // buyerId 是当前会话买家的稳定平台标识。
+  buyerId: string,
+  // signal 允许面板关闭或会话切换时取消未完成的订单列表请求。
+  signal?: AbortSignal,
+): Promise<ChatBuyerOrder[]> => {
+  // response 保存契约客户端返回的订单分页 DTO。
+  const response = await runContractRequest(/* requestSignal 是本次买家订单查询请求的超时与取消信号。 */ requestSignal => contractClient.GET('/api/v1/orders', {
+    params: {
+      query: {
+        cookie_id: accountId || undefined,
+        buyer_id: buyerId,
+        page: 1,
+        page_size: 20,
+      },
+    },
+    signal: requestSignal,
+  }), { signal });
+  // rows 保存后端订单分页响应中的原始订单 DTO 数组。
+  const rows = Array.isArray(response.data) ? response.data : [];
+  return rows.map(/* order 是当前待转换为聊天侧订单 UI 模型的传输对象。 */ order => ({
+    orderId: order.order_id,
+    itemId: order.item_id,
+    itemTitle: order.item_title,
+    itemImage: order.item_image,
+    buyerId: order.buyer_id,
+    specName: order.spec_name || '',
+    specValue: order.spec_value || '',
+    quantity: order.quantity,
+    amount: order.amount,
+    status: order.status,
+    orderStatus: order.order_status,
+    cookieId: order.cookie_id,
+    createdAt: order.created_at,
+  }));
+};
+
+/**
+ * getBuyerOrderDeliveredCards 按需读取指定订单已发出的卡密记录；返回数据含卡密明文，调用方必须在关闭面板或切换会话时清空内存状态。
+ */
+export const getBuyerOrderDeliveredCards = async (
+  // orderId 是需要查看已发卡密的平台订单号。
+  orderId: string,
+  // signal 允许收起订单、关闭面板或切换会话时取消未完成的卡密读取请求。
+  signal?: AbortSignal,
+): Promise<ChatBuyerDeliveredCard[]> => {
+  // response 保存契约客户端返回的订单已发卡密响应 DTO。
+  const response = await runContractRequest(/* requestSignal 是本次订单已发卡密查询请求的超时与取消信号。 */ requestSignal => contractClient.GET('/api/v1/orders/{order_id}/delivered-cards', {
+    params: { path: { order_id: orderId } },
+    signal: requestSignal,
+  }), { signal });
+  // rows 保存后端返回的卡密售出记录 DTO 数组。
+  const rows = Array.isArray(response.data) ? response.data : [];
+  return rows.map(/* record 是当前待转换的单条已发卡密记录传输对象。 */ record => ({
+    id: record.id,
+    cardId: record.card_id,
+    cardName: record.card_name,
+    cardType: record.card_type,
+    content: record.content,
+    status: record.status,
+    runId: record.run_id,
+    costCents: record.cost_cents,
+    cookieId: record.cookie_id,
+    orderId: record.order_id,
+    itemId: record.item_id,
+    buyerId: record.buyer_id,
+    buyerName: record.buyer_name || '',
+    buyerNote: record.buyer_note || '',
+    createdAt: record.created_at,
+    soldAt: record.sold_at,
+  }));
 };

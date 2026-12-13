@@ -150,7 +150,9 @@ func (r *CardsRepository) ListSaleRecords(ctx context.Context, userID int64, que
 	}
 	// page、err 保存数据库台账分页结果及错误。
 	page, err := r.store.Cards.ListSaleRecords(ctx, db.CardSaleQuery{
-		UserID: userID, CardID: query.CardID, Status: query.Status, Search: query.Search, Limit: query.Limit, Offset: query.Offset,
+		UserID: userID, CardID: query.CardID, CookieID: query.CookieID, Status: query.Status,
+		OrderID: query.OrderID, BuyerID: query.BuyerID, Search: query.Search,
+		StartAt: query.StartAt, EndAt: query.EndAt, Limit: query.Limit, Offset: query.Offset,
 	})
 	if err != nil {
 		return cardsapp.SalePage{}, err
@@ -166,6 +168,24 @@ func (r *CardsRepository) AllSaleRecords(ctx context.Context, userID, cardID int
 	}
 	// records、err 保存全部台账及错误。
 	records, err := r.store.Cards.AllSaleRecords(ctx, userID, cardID)
+	if err != nil {
+		return nil, err
+	}
+	return saleApplicationModels(records), nil
+}
+
+// AllSaleRecordsForExport 把跨卡密组导出条件转换为台账全量查询并映射回应用模型。
+func (r *CardsRepository) AllSaleRecordsForExport(ctx context.Context, userID int64, query cardsapp.SaleListQuery) ([]cardsapp.SaleRecord, error) {
+	// err 保存仓储依赖校验错误，依赖缺失时直接拒绝请求。
+	if err := r.validate(); err != nil {
+		return nil, err
+	}
+	// records、err 保存数据库返回的全部台账记录及错误。
+	records, err := r.store.Cards.AllSaleRecordsForExport(ctx, db.CardSaleQuery{
+		UserID: userID, CardID: query.CardID, CookieID: query.CookieID, Status: query.Status,
+		OrderID: query.OrderID, BuyerID: query.BuyerID, Search: query.Search,
+		StartAt: query.StartAt, EndAt: query.EndAt, Limit: query.Limit, Offset: query.Offset,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -194,8 +214,9 @@ func saleApplicationModels(records []db.CardSaleRecord) []cardsapp.SaleRecord {
 		result = append(result, cardsapp.SaleRecord{
 			CostCents: record.CostCents,
 			ID:        record.ID, CardID: record.CardID, CardName: record.CardName, CardType: record.CardType, Content: record.Content,
-			Status: record.Status, CookieID: record.CookieID, OrderID: record.OrderID, ItemID: record.ItemID,
-			BuyerID: record.BuyerID, CreatedAt: record.CreatedAt, SoldAt: record.SoldAt,
+			Status: record.Status, RunID: record.RunID, CookieID: record.CookieID, OrderID: record.OrderID, ItemID: record.ItemID,
+			BuyerID: record.BuyerID, BuyerName: record.BuyerName, BuyerNote: record.BuyerNote,
+			CreatedAt: record.CreatedAt, SoldAt: record.SoldAt,
 		})
 	}
 	return result

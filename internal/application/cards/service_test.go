@@ -65,6 +65,12 @@ func (r *cardRepositoryStub) AllSaleRecords(context.Context, int64, int64) ([]Sa
 	return r.saleRecords, r.saleErr
 }
 
+// AllSaleRecordsForExport 记录跨卡密组导出条件并返回预设记录。
+func (r *cardRepositoryStub) AllSaleRecordsForExport(_ context.Context, userID int64, query SaleListQuery) ([]SaleRecord, error) {
+	r.saleUserID, r.saleQuery = userID, query
+	return r.saleRecords, r.saleErr
+}
+
 // SaleRecordsByOrder 记录订单查询参数并返回预设记录。
 func (r *cardRepositoryStub) SaleRecordsByOrder(_ context.Context, userID int64, cookieID, orderID string) ([]SaleRecord, error) {
 	r.saleUserID, r.saleOrderCookie, r.saleOrderID = userID, cookieID, orderID

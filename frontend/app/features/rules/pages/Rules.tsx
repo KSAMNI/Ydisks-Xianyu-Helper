@@ -20,8 +20,9 @@ Trash2,
 X,
 Zap,
 } from 'lucide-react';
-import React,{ Suspense,useEffect,useMemo,useState } from 'react';
+import React,{ Suspense,useEffect,useMemo,useRef,useState } from 'react';
 import { createPortal } from 'react-dom';
+import { clearUrlSearchParams,readUrlSearchParam } from '../../../../shared/browser/navigation';
 import Toast from '../components/Toast';
 import AllItemsConfirmation from '../components/AllItemsConfirmation';
 import { AutomationIssuePanel } from '../components/AutomationIssuePanel';
@@ -44,6 +45,10 @@ import { reviewHours } from '../utils';
 const Rules: React.FC<RulesProps> = ({ initialDeliveryTarget, onDeliveryTargetHandled, auditPanel: AuditPanel }) => {
   // [activeTab, 解构得到当前 Hook 返回的状态和操作函数。
   const [activeTab, setActiveTab] = useState<RulesTab>('automation');
+  // auditDeepLink 保存通过 URL 参数进入规则日志页签的订单号与运行定位参数。
+  const [auditDeepLink, setAuditDeepLink] = useState<{ /** orderId 是深链预填的订单号。 */ orderId: string; /** runId 是深链待打开的运行标识。 */ runId: number; /** nonce 区分连续深链触发。 */ nonce: number; /** allAccounts 为真时暂按全部账号检索日志，避免首个账号自动回填遮蔽跨账号订单。 */ allAccounts: boolean } | null>(null);
+  // auditDeepLinkNonceRef 递增记录每次深链触发序号。
+  const auditDeepLinkNonceRef = useRef(0);
   // [selectedAccountId, 解构得到当前 Hook 返回的状态和操作函数。
   const [selectedAccountId, setSelectedAccountId] = useState('');
   // [automationSearch, 解构得到当前 Hook 返回的状态和操作函数。
@@ -124,6 +129,37 @@ const Rules: React.FC<RulesProps> = ({ initialDeliveryTarget, onDeliveryTargetHa
     handleToggleAutomation, handleResolveRunIssue, handleResolveDeferredIssue, issueActionPending, handleAddReplyRule, handleSaveReplyRule,
     handleDeleteReply, toast, openDefaultReplyModal,
   } = ruleActions;
+
+  useEffect(
+    // 深链监听副作用：挂载和 popstate 时消费 tab=logs、order_id、run_id 并自动切换日志页签与清理地址栏。
+    () => {
+      // consumeAuditDeepLink 读取地址栏中的规则日志深链参数并移除一次性查询键。
+      const consumeAuditDeepLink = () => {
+        // tabParam 是地址栏传入的目标页签标识。
+        const tabParam = readUrlSearchParam('tab');
+        // orderIdParam 是地址栏传入的订单号筛选值。
+        const orderIdParam = readUrlSearchParam('order_id');
+        // rawRunId 是地址栏传入的自动化运行标识文本。
+        const rawRunId = readUrlSearchParam('run_id');
+        // parsedRunId 是校验为正整数后的自动化运行标识。
+        const parsedRunId = Number.isInteger(Number(rawRunId)) && Number(rawRunId) > 0 ? Number(rawRunId) : 0;
+        if (tabParam !== 'logs' && !orderIdParam && parsedRunId <= 0) return;
+        clearUrlSearchParams(['tab', 'order_id', 'run_id']);
+        setActiveTab('logs');
+        auditDeepLinkNonceRef.current += 1;
+        setAuditDeepLink({
+          orderId: orderIdParam,
+          runId: parsedRunId,
+          nonce: auditDeepLinkNonceRef.current,
+          allAccounts: Boolean(orderIdParam || parsedRunId > 0),
+        });
+      };
+      consumeAuditDeepLink();
+      window.addEventListener('popstate', consumeAuditDeepLink);
+      return /* 清理函数移除 popstate 监听器。 */ () => window.removeEventListener('popstate', consumeAuditDeepLink);
+    },
+    [],
+  );
 
   useEffect(/* 当前回调同步 React 副作用和资源生命周期。 */ () => {
 	// timer 定时器。
@@ -231,6 +267,7 @@ const Rules: React.FC<RulesProps> = ({ initialDeliveryTarget, onDeliveryTargetHa
             onChange={/* 当前回调处理用户交互或异步状态变化。 */ event => {
 			  setSelectedAccountId(event.target.value);
 			  setAutomationPage(1);
+			  setAuditDeepLink(/* current 是更新前的深链状态，用户手动选账号后恢复按选中账号过滤日志。 */ current => (current ? { ...current, allAccounts: false } : current));
 			}}
             className="ios-input w-full px-4 py-3 rounded-2xl text-sm sm:w-64"
           >
@@ -619,7 +656,14 @@ const Rules: React.FC<RulesProps> = ({ initialDeliveryTarget, onDeliveryTargetHa
       {activeTab === 'logs' && (
         AuditPanel ? (
           <Suspense fallback={<div className="text-center py-20 text-gray-400">加载中…</div>}>
-            <AuditPanel key={selectedAccountId} accountId={selectedAccountId} accountLabel={auditAccountLabel} />
+            <AuditPanel
+              key={auditDeepLink?.allAccounts ? 'all-accounts' : selectedAccountId}
+              accountId={auditDeepLink?.allAccounts ? '' : selectedAccountId}
+              accountLabel={auditAccountLabel}
+              initialOrderId={auditDeepLink?.orderId}
+              initialRunId={auditDeepLink?.runId}
+              deepLinkNonce={auditDeepLink?.nonce}
+            />
           </Suspense>
         ) : (
           <div className="text-center py-20 text-gray-400">规则日志暂不可用</div>

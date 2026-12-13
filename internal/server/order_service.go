@@ -149,6 +149,8 @@ func (s *Server) orders() *orderHTTPAdapter {
 
 // orderListQuery 描述订单列表的业务查询条件。
 type orderListQuery struct {
+	// BuyerID 是可选买家平台标识精确筛选。
+	BuyerID string
 	// UserID 是当前登录用户标识。
 	UserID int64
 	// CookieID 是可选的账号筛选条件。
@@ -225,7 +227,8 @@ func (a *orderHTTPAdapter) List(ctx context.Context, query orderListQuery) (orde
 	// result、err 保存应用层订单列表结果及错误。
 	result, err := a.services.List(ctx, orderapp.ListQuery{
 		UserID: query.UserID, CookieID: query.CookieID, Status: query.Status,
-		Search: query.Search, Page: query.Page, PageSize: query.PageSize,
+		BuyerID: query.BuyerID,
+		Search:  query.Search, Page: query.Page, PageSize: query.PageSize,
 	})
 	if errors.Is(err, orderapp.ErrForbidden) {
 		return orderListResult{}, orderapp.ErrForbidden

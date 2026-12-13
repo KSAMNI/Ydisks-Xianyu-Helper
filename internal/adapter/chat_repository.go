@@ -39,7 +39,7 @@ func (r chatRepository) ListMessages(ctx context.Context, userID int64, accountI
 			ID: row.ID, AccountID: row.CookieID, ChatID: row.ChatID, MessageKey: row.MessageKey,
 			Direction: row.Direction, SenderID: row.SenderID, SenderName: row.SenderName,
 			MessageType: row.MessageType, Content: row.Content, MediaDuration: row.MediaDuration, Status: row.Status,
-			ReadStatus: row.ReadStatus, ReadAt: row.ReadAt, SentAt: row.SentAt,
+			ReadStatus: row.ReadStatus, ReadAt: row.ReadAt, SentAt: row.SentAt, ReviewActor: row.ReviewActor, ReviewStage: row.ReviewStage,
 		})
 	}
 	return messages, nil
@@ -61,7 +61,7 @@ func (r chatRepository) ListSessions(ctx context.Context, userID int64, accountI
 			PeerName: row.BuyerName, PeerAvatar: row.BuyerAvatar, AccountRole: row.AccountRole,
 			BuyerUserID: row.BuyerUserID, SellerUserID: row.SellerUserID, RoleItemID: row.RoleItemID, RoleSource: row.RoleSource, ItemID: row.ItemID,
 			ItemTitle: row.ItemTitle, ItemImageURL: row.ItemImageURL, LastMessage: row.LastMessage, LastMessageAt: row.LastMessageAt,
-			UnreadCount: row.UnreadCount,
+			UnreadCount: row.UnreadCount, BuyerNote: row.BuyerNote,
 		})
 	}
 	return sessions, nil
@@ -80,7 +80,7 @@ func (r chatRepository) FindSession(ctx context.Context, userID int64, accountID
 	return chatapp.Session{AccountID: row.CookieID, ChatID: row.ChatID, PeerUserID: row.BuyerID, PeerName: row.BuyerName,
 		PeerAvatar: row.BuyerAvatar, AccountRole: row.AccountRole, BuyerUserID: row.BuyerUserID, SellerUserID: row.SellerUserID,
 		RoleItemID: row.RoleItemID, RoleSource: row.RoleSource, ItemID: row.ItemID, ItemTitle: row.ItemTitle, ItemImageURL: row.ItemImageURL,
-		LastMessage: row.LastMessage, LastMessageAt: row.LastMessageAt, UnreadCount: row.UnreadCount}, nil
+		LastMessage: row.LastMessage, LastMessageAt: row.LastMessageAt, UnreadCount: row.UnreadCount, BuyerNote: row.BuyerNote}, nil
 }
 
 // ListSessionPage 查询带用户归属条件的本地会话键集分页，并转换为应用层模型。
@@ -104,7 +104,7 @@ func (r chatRepository) ListSessionPage(ctx context.Context, userID int64, accou
 			PeerName: row.BuyerName, PeerAvatar: row.BuyerAvatar, AccountRole: row.AccountRole,
 			BuyerUserID: row.BuyerUserID, SellerUserID: row.SellerUserID, RoleItemID: row.RoleItemID, RoleSource: row.RoleSource, ItemID: row.ItemID,
 			ItemTitle: row.ItemTitle, ItemImageURL: row.ItemImageURL, LastMessage: row.LastMessage, LastMessageAt: row.LastMessageAt,
-			UnreadCount: row.UnreadCount,
+			UnreadCount: row.UnreadCount, BuyerNote: row.BuyerNote,
 		})
 	}
 	// nextCursor 保存转换后的下一页应用层排序键；末页保持 nil。
@@ -315,3 +315,74 @@ var _ chatapp.MetadataRepository = chatRepository{}
 
 // 确保聊天身份适配器覆盖应用层平台身份端口。
 var _ chatapp.IdentityResolver = chatIdentityResolver{}
+
+// SearchChat 将 query 转换为数据库查询，ctx 取消与本地查询错误原样传播；不使用身份补全或平台端口。
+func (r chatRepository) SearchChat(ctx context.Context, query chatapp.SearchQuery) (chatapp.SearchResult, error) {
+	// result、searchErr 保存带归属过滤的数据库命中与查询错误。
+	result, searchErr := r.store.Chats.SearchChat(ctx, db.ChatSearchQuery{UserID: query.UserID, CookieID: query.CookieID, Query: query.Query, Scope: query.Scope, Limit: query.Limit})
+	if searchErr != nil {
+		return chatapp.SearchResult{}, searchErr
+	}
+	// mapped 保存脱离持久化模型的两类命中，空结果使用非 nil 集合。
+	mapped := chatapp.SearchResult{Sessions: make([]chatapp.SessionSearchHit, 0, len(result.Sessions)), Messages: make([]chatapp.MessageSearchHit, 0, len(result.Messages))}
+	// hit 是当前会话命中，字段标签保持数据库确定的顺序。
+	for _, hit := range result.Sessions {
+		mapped.Sessions = append(mapped.Sessions, chatapp.SessionSearchHit{Session: chatSearchSession(hit.Session), MatchedFields: hit.MatchedFields})
+	}
+	// hit 是当前消息命中，包含与消息相同归属的会话摘要。
+	for _, hit := range result.Messages {
+		mapped.Messages = append(mapped.Messages, chatapp.MessageSearchHit{Message: chatSearchMessage(hit.Message), Session: chatSearchSession(hit.Session)})
+	}
+	return mapped, nil
+}
+
+// SearchConversationMessages 按 userID、cookieID、chatID 限定本地会话，以 query 检索正文或发送者，limit 限制返回量；ctx 取消与查询错误原样传播。
+func (r chatRepository) SearchConversationMessages(ctx context.Context, userID int64, cookieID, chatID, query string, limit int) ([]chatapp.Message, error) {
+	// rows、searchErr 是数据库消息命中与本地搜索失败原因。
+	rows, searchErr := r.store.Chats.SearchConversationMessages(ctx, userID, cookieID, chatID, query, limit)
+	if searchErr != nil {
+		return nil, searchErr
+	}
+	// messages 保存应用层的非敏感消息命中。
+	messages := make([]chatapp.Message, 0, len(rows))
+	// row 是当前待转换的会内消息。
+	for _, row := range rows {
+		messages = append(messages, chatSearchMessage(row))
+	}
+	return messages, nil
+}
+
+// ListStoredMessagesAround 在 userID 的 cookieID/chatID 中定位 anchorMessageID，以 limit 限制上下文；ctx 取消传播，未找到映射为应用错误。
+func (r chatRepository) ListStoredMessagesAround(ctx context.Context, userID int64, cookieID, chatID string, anchorMessageID int64, limit int) (chatapp.MessageWindow, error) {
+	// window、windowErr 保存本地上下文与读取错误，不触发平台历史刷新。
+	window, windowErr := r.store.Chats.ListStoredMessagesAround(ctx, userID, cookieID, chatID, anchorMessageID, limit)
+	if errors.Is(windowErr, db.ErrNotFound) {
+		return chatapp.MessageWindow{}, chatapp.ErrChatSessionNotFound
+	}
+	if windowErr != nil {
+		return chatapp.MessageWindow{}, windowErr
+	}
+	// mapped 保存按时间升序的应用上下文与前后分页标志。
+	mapped := chatapp.MessageWindow{Messages: make([]chatapp.Message, 0, len(window.Messages)), Session: chatSearchSession(window.Session), HasMoreBefore: window.HasMoreBefore, HasMoreAfter: window.HasMoreAfter, AnchorMessageID: window.AnchorMessageID}
+	// message 是当前上下文中的消息，转换不改变排序。
+	for _, message := range window.Messages {
+		mapped.Messages = append(mapped.Messages, chatSearchMessage(message))
+	}
+	return mapped, nil
+}
+
+// chatSearchSession 将 row 的完整会话摘要转为应用模型；备注只随同账号归属的记录返回，不含凭证。
+func chatSearchSession(row db.ChatSession) chatapp.Session {
+	return chatapp.Session{AccountID: row.CookieID, ChatID: row.ChatID, PeerUserID: row.BuyerID, PeerName: row.BuyerName, PeerAvatar: row.BuyerAvatar, BuyerNote: row.BuyerNote,
+		AccountRole: row.AccountRole, BuyerUserID: row.BuyerUserID, SellerUserID: row.SellerUserID, RoleItemID: row.RoleItemID, RoleSource: row.RoleSource,
+		ItemID: row.ItemID, ItemTitle: row.ItemTitle, ItemImageURL: row.ItemImageURL, LastMessage: row.LastMessage, LastMessageAt: row.LastMessageAt, UnreadCount: row.UnreadCount}
+}
+
+// chatSearchMessage 将 row 的消息正文、媒体、读取状态及评价分类转为应用模型，不传播内部观察时间。
+func chatSearchMessage(row db.ChatMessage) chatapp.Message {
+	return chatapp.Message{ID: row.ID, AccountID: row.CookieID, ChatID: row.ChatID, MessageKey: row.MessageKey, Direction: row.Direction, SenderID: row.SenderID, SenderName: row.SenderName,
+		MessageType: row.MessageType, Content: row.Content, MediaDuration: row.MediaDuration, Status: row.Status, ReadStatus: row.ReadStatus, ReadAt: row.ReadAt, SentAt: row.SentAt, ReviewActor: row.ReviewActor, ReviewStage: row.ReviewStage}
+}
+
+// 确保生产聊天仓储提供完整的本地搜索与锚点能力，不要求旧测试替身增加平台依赖。
+var _ chatapp.SearchRepository = chatRepository{}

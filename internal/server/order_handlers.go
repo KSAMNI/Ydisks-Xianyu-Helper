@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
@@ -39,10 +40,13 @@ func (s *Server) mountOrdersReal(r chi.Router) {
 func (s *Server) listOrders(w http.ResponseWriter, r *http.Request) {
 	// sess 用于本次流程后续判断的sess
 	sess := auth.SessionFromContext(r.Context())
+	// buyerID 是可选买家精确筛选标识，去除输入两端空白。
+	buyerID := strings.TrimSpace(r.URL.Query().Get("buyer_id"))
 	// result、err 用于本次流程后续判断的result、err
 	result, err := s.orders().List(r.Context(), orderListQuery{
 		UserID: sess.UserID, CookieID: r.URL.Query().Get("cookie_id"),
-		Status: r.URL.Query().Get("status"), Search: r.URL.Query().Get("search"),
+		BuyerID: buyerID,
+		Status:  r.URL.Query().Get("status"), Search: r.URL.Query().Get("search"),
 		Page: atoiDefault(r.URL.Query().Get("page"), 1), PageSize: atoiDefault(r.URL.Query().Get("page_size"), 20),
 	})
 	if errors.Is(err, orderapp.ErrForbidden) {

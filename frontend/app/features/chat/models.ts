@@ -101,6 +101,8 @@ export interface ChatSession {
 	last_message_at: number;
 	/** 未读消息数量。 */
 	unread_count: number;
+	/** 卖家为该买家记录的本地备注摘要；未填写或非卖家视角时省略。 */
+	buyer_note?: string;
 }
 
 /** 由当前 feature adapter 归一后的 ChatMessage UI 模型；不直接暴露 HTTP DTO。 */
@@ -225,4 +227,97 @@ export interface ManualRuleRunResult {
   sent: number;
   /** 后端返回的结果说明；成功时用于“已发送 N 条”提示。 */
   message: string;
+}
+
+/** ChatSearchScope 限定本地全量搜索的检索范围。 */
+export type ChatSearchScope = 'all' | 'sessions' | 'messages';
+
+/** ChatSessionSearchHit 表示本地聊天搜索命中的单条会话及其命中字段来源。 */
+export interface ChatSessionSearchHit {
+  /** 命中的会话摘要模型，已附带最新买家备注。 */
+  session: ChatSession;
+  /** 触发命中的字段名称集合，例如 buyer_name、buyer_note、item_title、order、last_message。 */
+  matched_fields: string[];
+}
+
+/** ChatMessageSearchHit 表示本地聊天搜索命中的单条消息及其所属会话摘要。 */
+export interface ChatMessageSearchHit {
+  /** 命中的聊天消息模型，提供主键供锚点定位。 */
+  message: ChatMessage;
+  /** 该消息所属的会话摘要，用于跨账号跳转和结果展示。 */
+  session: ChatSession;
+}
+
+/** ChatSearchResult 是本地全量聊天搜索返回的分组结果模型。 */
+export interface ChatSearchResult {
+  /** 按最近消息时间倒序排列的会话命中列表。 */
+  sessions: ChatSessionSearchHit[];
+  /** 按消息发送时间倒序排列的消息命中列表。 */
+  messages: ChatMessageSearchHit[];
+}
+
+/** ChatBuyerOrder 是聊天右侧买家速查面板展示的近期订单 UI 模型。 */
+export interface ChatBuyerOrder {
+  /** 平台订单号，用于展示和跨页溯源定位。 */
+  orderId: string;
+  /** 订单关联的闲鱼商品标识。 */
+  itemId: string;
+  /** 订单关联的商品标题快照。 */
+  itemTitle: string;
+  /** 订单关联的商品主图地址。 */
+  itemImage: string;
+  /** 下单买家的稳定平台标识。 */
+  buyerId: string;
+  /** 多规格商品的规格名；单规格订单为空串。 */
+  specName: string;
+  /** 多规格商品的规格值；单规格订单为空串。 */
+  specValue: string;
+  /** 下单数量文本。 */
+  quantity: string;
+  /** 订单成交金额文本。 */
+  amount: string;
+  /** 归一化后的订单业务状态码，例如 pending_ship、shipped、completed。 */
+  status: string;
+  /** 平台原始订单状态文案或代码。 */
+  orderStatus: string;
+  /** 订单归属的闲鱼账号标识。 */
+  cookieId: string;
+  /** 订单创建时间的 ISO 字符串。 */
+  createdAt: string;
+}
+
+/** ChatBuyerDeliveredCard 是聊天买家速查面板按需加载的单条已发卡密记录；含明文内容，仅限面板打开且当前会话期间驻留内存。 */
+export interface ChatBuyerDeliveredCard {
+  /** 卡密售出台账记录主键。 */
+  id: number;
+  /** 所属卡密组主键。 */
+  cardId: number;
+  /** 卡密组名称快照。 */
+  cardName: string;
+  /** 卡密类型，例如 text、data、api、image。 */
+  cardType: string;
+  /** 实际发出给买家的卡密明文内容；界面默认遮罩，切会话或关面板后必须立即从状态清除。 */
+  content: string;
+  /** 卡密发卡确认状态：sold 为已确认售出，reserved 为已扣库存待核对。 */
+  status: 'reserved' | 'sold';
+  /** 触发本次发卡的自动化运行主键；历史无关联记录时省略。 */
+  runId?: number;
+  /** 发出时刻记录的单份成本（单位：分）。 */
+  costCents?: number;
+  /** 发卡订单归属的闲鱼账号标识。 */
+  cookieId: string;
+  /** 发卡对应的订单号。 */
+  orderId: string;
+  /** 发卡对应的商品标识。 */
+  itemId: string;
+  /** 接收卡密的买家平台标识。 */
+  buyerId: string;
+  /** 发卡时记录的买家昵称快照。 */
+  buyerName: string;
+  /** 发卡时关联的买家备注快照。 */
+  buyerNote: string;
+  /** 扣减库存时刻的 Unix 秒时间戳。 */
+  createdAt: number;
+  /** 确认售出时刻的 Unix 秒时间戳；未确认时为 0。 */
+  soldAt: number;
 }

@@ -60,12 +60,18 @@ vi.mock('../components/BatchCardImportModal', /* batchModalMockFactory 提供批
 }));
 
 vi.mock('../components/CardStockDialog', /* stockDialogMockFactory 用可观察的替身代替库存记录弹窗。 */ () => ({
-  // 卡密库存弹窗替身：card 是传入的卡密组（id、name），onClose 是关闭回调。
-  CardStockDialog: /* CardStockDialogMock 展示收到的卡密组，并暴露关闭按钮。 */ ({ card, onClose }: { /* card 是传入的卡密组。 */ card: { /* id 是卡密组标识。 */ id: number; /* name 是卡密组名称。 */ name: string }; /* onClose 是关闭回调。 */ onClose: () => void }) => (
-    <div role="dialog" aria-label="库存记录替身">{card.id}:{card.name}<button onClick={onClose}>关闭替身</button></div>
+  // 卡密库存弹窗替身：card 是传入的卡密组（id、name），initialTab 是深链指定的默认页签，onClose 是关闭回调。
+  CardStockDialog: /* CardStockDialogMock 展示收到的卡密组和初始页签，并暴露关闭按钮。 */ ({ card, initialTab, onClose }: { /* card 是传入的卡密组。 */ card: { /* id 是卡密组标识。 */ id: number; /* name 是卡密组名称。 */ name: string }; /* initialTab 是可选初始页签。 */ initialTab?: string; /* onClose 是关闭回调。 */ onClose: () => void }) => (
+    <div role="dialog" aria-label="库存记录替身">{card.id}:{card.name}:{initialTab ?? 'default'}<button onClick={onClose}>关闭替身</button></div>
   ),
 }));
 
+vi.mock('../components/GlobalCardSaleRecordsDialog', /* globalSalesDialogMockFactory 提供全站溯源弹窗替身。 */ () => ({
+  // GlobalCardSaleRecordsDialog 展示可观察的全站台账弹窗替身并暴露关闭按钮。
+  GlobalCardSaleRecordsDialog: /* GlobalCardSaleRecordsDialogMock 暴露全站台账打开态与关闭回调。 */ ({ onClose }: { /* onClose 是关闭回调。 */ onClose: () => void }) => (
+    <div role="dialog" aria-label="全局卡密溯源替身"><button onClick={onClose}>关闭全局替身</button></div>
+  ),
+}));
 import CardList from './CardList';
 
 // cardFixture 表示卡密页面中的 data 类型库存。
@@ -90,8 +96,9 @@ const textCardFixture: Card = {
 };
 
 describe('CardList 页面组合行为', /* 当前回调验证卡密筛选、批量入口、新增、编辑、启停和删除流程。 */ () => {
-  beforeEach(/* 当前回调重置卡密页面 API、库存和浏览器提示替身。 */ () => {
+  beforeEach(/* 当前回调重置卡密页面 API、库存、地址栏和浏览器提示替身。 */ () => {
     vi.clearAllMocks();
+    window.history.replaceState({}, '', '/app/cards');
     cardListMocks.getCardAPIEditor.mockResolvedValue({ url: 'https://example.com/claim', method: 'POST', timeout_seconds: 10,
       content_type: 'application/json', headers: '{"Authorization":"Bearer fixture-secret","Idempotency-Key":"{idempotency_key}"}', params: '{"order_id":"{order_id}"}', body: '{"trigger_type":"{trigger_type}"}', response_path: 'data.content', retry_enabled: true });
     cardListMocks.cards = [cardFixture, textCardFixture];
@@ -315,5 +322,34 @@ describe('CardList 页面组合行为', /* 当前回调验证卡密筛选、批�
     fireEvent.click(screen.getByRole('button', { name: '删除卡密 库存一' }));
     await waitFor(/* deleteAssertion 等待卡密删除请求完成。 */ () => expect(cardListMocks.deleteCard).toHaveBeenCalledWith(1));
     expect(cardListMocks.loadCards).toHaveBeenCalledTimes(2);
+  });
+
+  test('顶部全局卡密溯源按钮打开与关闭全站台账弹窗', /* 验证全局溯源入口按钮生命周期。 */ () => {
+    render(<CardList />);
+    fireEvent.click(screen.getByRole('button', { name: '全局卡密溯源' }));
+    expect(screen.getByRole('dialog', { name: '全局卡密溯源替身' })).toBeTruthy();
+    fireEvent.click(screen.getByText('关闭全局替身'));
+    expect(screen.queryByRole('dialog', { name: '全局卡密溯源替身' })).toBeNull();
+  });
+
+  test('挂载与 popstate 消费 card_id 和 tab=sold 深链并清理地址栏参数', /* 验证卡密页深链自动定位卡密组并清理查询串。 */ async () => {
+    window.history.replaceState({}, '', '/app/cards?card_id=1&tab=sold&keep=1');
+    render(<CardList />);
+    await waitFor(/* 等待深链打开库存弹窗并切换到已售页签。 */ () => {
+      expect(screen.getByRole('dialog', { name: '库存记录替身' }).textContent).toContain('1:库存一:sold');
+    });
+    expect(window.location.search).toBe('?keep=1');
+
+    fireEvent.click(screen.getByText('关闭替身'));
+    expect(screen.queryByRole('dialog', { name: '库存记录替身' })).toBeNull();
+
+    act(/* 模拟 popstate 触发新的卡密组深链。 */ () => {
+      window.history.pushState({}, '', '/app/cards?card_id=2&tab=sold');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    await waitFor(/* 等待 popstate 定位到卡密组 2。 */ () => {
+      expect(screen.getByRole('dialog', { name: '库存记录替身' }).textContent).toContain('2:文案二:sold');
+    });
+    expect(window.location.search).toBe('');
   });
 });

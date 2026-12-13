@@ -1,14 +1,16 @@
 import { Download,RefreshCw,Search,X } from 'lucide-react';
 import React,{ useState } from 'react';
 import { createPortal } from 'react-dom';
-import { formatLocalDateTime } from '../../../../dateTime';
-import type { Card,CardSaleRecord,CardSaleStatus } from '../models';
+import type { Card,CardSaleStatus } from '../models';
 import { unsoldLines,useCardExport,useCardSaleRecords } from '../saleRecords';
+import { SaleRecordRow } from './SaleRecordRow';
 
-// CardStockDialogProps 描述库存记录弹窗需要的卡密组和关闭回调。
+// CardStockDialogProps 描述库存记录弹窗需要的卡密组、初始页签和关闭回调。
 export interface CardStockDialogProps {
   // card 是被查看的卡密组；弹窗按 card.id 作为 key 挂载，切换卡密组会重置筛选。
   card: Card;
+  // initialTab 可选指定打开弹窗时的默认页签，例如从订单深链进入时直接定位到已售页签。
+  initialTab?: 'unsold' | 'sold';
   // onClose 在用户关闭弹窗时调用，弹窗卸载即取消进行中的请求并清空卡密明文。
   onClose: () => void;
 }
@@ -16,34 +18,14 @@ export interface CardStockDialogProps {
 // unsoldPreviewLimit 限制未售页签一次渲染的行数，避免超大库存拖慢页面；完整内容通过导出获取。
 const unsoldPreviewLimit = 200;
 
-// statusLabels 是售出状态的展示文案。
-const statusLabels: Record<CardSaleStatus, string> = { sold: '已售', reserved: '待核对' };
-
-// formatSaleTime 复用全站本地时间格式；无效时间显示短横线。
-const formatSaleTime = (ms: number): string => (ms > 0 ? formatLocalDateTime(ms) : '-');
-
-// SaleRow 渲染已售表格中的一行记录。
-// SaleRow 渲染一行售出记录；record 是该行的售出记录展示模型。
-const SaleRow: React.FC<{ /* record 是该行的售出记录展示模型。 */ record: CardSaleRecord }> = ({ record }) => (
-  <tr className="border-b border-gray-50">
-    <td className="px-3 py-2 font-mono text-xs break-all">{record.content}</td>
-    <td className="px-3 py-2">
-      <span className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${record.status === 'sold' ? 'bg-green-50 text-green-600' : 'bg-amber-50 text-amber-600'}`}>
-        {statusLabels[record.status]}
-      </span>
-    </td>
-    <td className="px-3 py-2 font-mono text-xs">{record.orderId || '-'}</td>
-    <td className="px-3 py-2 text-xs">{record.cookieId || '-'}</td>
-    <td className="px-3 py-2 text-xs whitespace-nowrap">{formatSaleTime(record.soldAtMs)}</td>
-  </tr>
-);
-
-// CardStockDialog 展示单个卡密组的未售库存与售出历史，并提供未售 TXT、已售 CSV 导出。
-export const CardStockDialog: React.FC<CardStockDialogProps> = ({ card, onClose }) => {
+// CardStockDialog 展示单个卡密组的未售库存与售出历史，并提供未售 TXT、已售 CSV 导出及跨页溯源跳转。
+export const CardStockDialog: React.FC<CardStockDialogProps> = ({ card, initialTab, onClose }) => {
   // supportsUnsold 表示卡密组有本地库存；API 卡每次发货时远端取卡，只有售出历史。
   const supportsUnsold = card.type === 'data';
+  // defaultTab 根据初始页签偏好与卡密组类型确定首屏页签。
+  const defaultTab: 'unsold' | 'sold' = !supportsUnsold || initialTab === 'sold' ? 'sold' : 'unsold';
   // tab 是当前页签，属于瞬时 UI 状态。
-  const [tab, setTab] = useState<'unsold' | 'sold'>(supportsUnsold ? 'unsold' : 'sold');
+  const [tab, setTab] = useState<'unsold' | 'sold'>(defaultTab);
   // searchInput 是搜索框中尚未提交的文本，提交后才写入查询条件。
   const [searchInput, setSearchInput] = useState('');
   // sales 是售出记录查询状态和操作。
@@ -55,7 +37,7 @@ export const CardStockDialog: React.FC<CardStockDialogProps> = ({ card, onClose 
 
   return createPortal(
     <div className="modal-overlay-centered">
-      <div className="modal-container" role="dialog" aria-label={`库存记录 ${card.name}`}>
+      <div className="modal-container" style={{ maxWidth: '64rem' }} role="dialog" aria-label={`库存记录 ${card.name}`}>
         <div className="modal-header">
           <h3 className="text-2xl font-extrabold text-gray-900">库存记录 · {card.name}</h3>
           <button onClick={onClose} aria-label="关闭库存记录" className="p-2 rounded-xl hover:bg-gray-100 transition-colors">
@@ -137,12 +119,22 @@ export const CardStockDialog: React.FC<CardStockDialogProps> = ({ card, onClose 
                 <div className="overflow-x-auto rounded-xl border border-gray-100">
                   <table className="w-full text-left">
                     <thead>
-                      <tr className="text-xs text-gray-400 border-b border-gray-100">
-                        <th className="px-3 py-2">卡密</th><th className="px-3 py-2">状态</th><th className="px-3 py-2">订单号</th>
-                        <th className="px-3 py-2">账号</th><th className="px-3 py-2">时间</th>
+                      <tr className="text-xs text-gray-400 border-b border-gray-100 whitespace-nowrap">
+                        <th className="px-3 py-2">卡密</th>
+                        <th className="px-3 py-2">状态</th>
+                        <th className="px-3 py-2">成本</th>
+                        <th className="px-3 py-2">订单号</th>
+                        <th className="px-3 py-2">买家</th>
+                        <th className="px-3 py-2">自动化运行</th>
+                        <th className="px-3 py-2">账号</th>
+                        <th className="px-3 py-2">时间</th>
                       </tr>
                     </thead>
-                    <tbody>{sales.page.records.map(/* record 是当前页的一条售出记录。 */ record => <SaleRow key={record.id} record={record} />)}</tbody>
+                    <tbody>
+                      {sales.page.records.map(/* record 是当前页的一条售出记录。 */ record => (
+                        <SaleRecordRow key={record.id} record={record} onNavigate={onClose} />
+                      ))}
+                    </tbody>
                   </table>
                 </div>
               )}

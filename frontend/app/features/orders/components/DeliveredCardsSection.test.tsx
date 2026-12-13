@@ -1,19 +1,23 @@
 // @vitest-environment jsdom
 import { act,cleanup,fireEvent,render,screen,waitFor } from '@testing-library/react';
 import { afterEach,beforeEach,describe,expect,test,vi } from 'vitest';
+import { navigateToAppRoute } from '../../../../shared/browser/navigation';
 import { getOrderDeliveredCards } from '../api';
 import type { OrderDeliveredCard } from '../models';
 import { DeliveredCardsSection } from './DeliveredCardsSection';
 
 vi.mock('../api', /* deliveredApiMockFactory 提供已发卡密区块的确定性 API 替身。 */ () => ({ getOrderDeliveredCards: vi.fn() }));
+vi.mock('../../../../shared/browser/navigation', /* navMockFactory 记录已发卡密区块触发的跨页溯源跳转。 */ () => ({ navigateToAppRoute: vi.fn() }));
 
 // listMock 是订单已发卡密查询替身。
 const listMock = vi.mocked(getOrderDeliveredCards);
+// navigateMock 记录无刷新跨页导航参数。
+const navigateMock = vi.mocked(navigateToAppRoute);
 
-// cardsFixture 是一条已售和一条待核对的已发卡密。
+// cardsFixture 是一条带卡密组/成本/运行编号的已售记录与一条无关联运行和成本的待核对记录。
 const cardsFixture: OrderDeliveredCard[] = [
-  { id: 1, content: 'KEY-AAA', status: 'sold', cardName: '批量组', deliveredAtMs: 1_700_000_000_000 },
-  { id: 2, content: 'KEY-BBB', status: 'reserved', cardName: '批量组', deliveredAtMs: 1_700_000_100_000 },
+  { id: 1, cardId: 15, orderId: 'order-1', runId: 66, costCents: 1500, buyerName: '买家甲', buyerNote: '备注A', content: 'KEY-AAA', status: 'sold', cardName: '批量组', deliveredAtMs: 1_700_000_000_000 },
+  { id: 2, cardId: 0, orderId: 'order-1', runId: 0, costCents: 0, buyerName: '', buyerNote: '', content: 'KEY-BBB', status: 'reserved', cardName: '历史组', deliveredAtMs: 1_700_000_100_000 },
 ];
 
 // deferred 创建可由测试手动完成的 Promise，用于构造乱序响应。
@@ -92,5 +96,26 @@ describe('DeliveredCardsSection', /* 当前回调验证订单已发卡密区块�
     unmount();
     expect(signal?.aborted).toBe(true);
     await act(/* 请求在卸载后才完成，必须被忽略而不抛出。 */ async () => { pending.resolve(cardsFixture); });
+  });
+
+  // 用例：展示成本并支持点击卡密组跳转卡密页、点击查看发货时间线跳转规则日志。
+  test('展示成本并提供卡密组与发货时间线无刷新跳转', /* 验证订单详情已发卡密的双向溯源入口。 */ async () => {
+    listMock.mockResolvedValue(cardsFixture);
+    // onNavigate 记录跳转前关闭详情弹窗的回调。
+    const onNavigate = vi.fn();
+    render(<DeliveredCardsSection orderId="order-1" onNavigate={onNavigate} />);
+    await waitFor(/* 等待已发卡密渲染。 */ () => expect(screen.getByText('KEY-AAA')).toBeTruthy());
+    expect(screen.getByText('成本 ¥15.00')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: '批量组' }));
+    expect(navigateMock).toHaveBeenLastCalledWith('/app/cards', { card_id: 15, tab: 'sold' });
+
+    fireEvent.click(screen.getByRole('button', { name: '查看发货时间线' }));
+    expect(navigateMock).toHaveBeenLastCalledWith('/app/rules', { tab: 'logs', order_id: 'order-1', run_id: 66 });
+    expect(onNavigate).toHaveBeenCalledTimes(2);
+
+    // cardId=0 的历史记录不渲染可点击卡密组按钮。
+    expect(screen.queryByRole('button', { name: '历史组' })).toBeNull();
+    expect(screen.getByText('历史组')).toBeTruthy();
   });
 });

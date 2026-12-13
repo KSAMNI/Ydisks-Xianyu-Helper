@@ -39,4 +39,22 @@ describe('ConversationListItem', /* 当前测试组验证会话选择与悬停�
 		fireEvent.click(deleteButton);
 		expect(onDelete).not.toHaveBeenCalled();
 	});
+
+  test('存在买家备注时在会话列表行展示精简备注标签', /* 当前测试验证非搜索态下 buyer_note 会以精简徽标显示。 */ () => {
+    // session 是包含买家备注的会话摘要夹具。
+    const session: ChatSession = {
+      account_id: 'account-1', chat_id: 'chat-2', peer_user_id: 'buyer-2', peer_name: '老客户',
+      buyer_note: '复购VIP', last_message: '老规矩', last_message_at: 2, unread_count: 0,
+    };
+    render(
+      <ConversationListItem
+        session={session}
+        active={false}
+        formatClock={/* 为组件提供固定短时间文案。 */ () => '16:20'}
+        onSelect={/* 占位选择回调。 */ () => {}}
+        onDelete={/* 占位删除回调。 */ () => {}}
+      />,
+    );
+    expect(screen.getByText('复购VIP')).not.toBeNull();
+  });
 });

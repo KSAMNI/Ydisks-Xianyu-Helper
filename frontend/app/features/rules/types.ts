@@ -54,6 +54,12 @@ export interface AutomationAuditPanelProps {
   accountId: string;
   // accountLabel 把账号标识转换为展示名称。
   accountLabel: (cookieId: string) => string;
+  // initialOrderId 是通过深链进入规则日志时预填的订单号搜索词。
+  initialOrderId?: string;
+  // initialRunId 是通过深链进入规则日志时自动打开的自动化运行时间线标识。
+  initialRunId?: number;
+  // deepLinkNonce 区分多次深链定位请求，支持在页签已激活时再次响应新参数。
+  deepLinkNonce?: number;
 }
 
 // DefaultReplyForm 表示账号或商品默认回复的编辑草稿，图片来源是表单状态而非 HTTP 字段。

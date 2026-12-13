@@ -1,19 +1,108 @@
 import { ChevronLeft,ChevronRight,RefreshCw,Search } from 'lucide-react';
-import React,{ useState } from 'react';
+import React,{ useEffect,useRef,useState } from 'react';
+import { clearUrlSearchParams,readUrlSearchParam } from '../../../../shared/browser/navigation';
 import { useAutomationAuditLog } from '../auditLog';
-import type { AutomationAuditEvent,AutomationAuditStatus } from '../auditModels';
+import type { AutomationAuditStatus } from '../auditModels';
 import type { AutomationAuditPanelProps } from '../types';
 import { auditActionLabel,auditEventTypeLabel,auditSourceLabel,auditStatusMeta,auditStatusOptions,auditTriggerLabel,auditTriggerOptions } from '../auditState';
 import AuditRunDrawer from './AuditRunDrawer';
 
-// AutomationAuditPanel 展示自动化规则的全部行为日志：成功、失败、排队、跳过、待人工和已取消。
-const AutomationAuditPanel: React.FC<AutomationAuditPanelProps> = ({ accountId, accountLabel }) => {
+// SelectedAuditRun 描述待在抽屉中展示的自动化运行时间线目标。
+interface SelectedAuditRun {
+  // runId 是自动化运行标识。
+  runId: number;
+  // orderId 是该运行关联的订单号。
+  orderId: string;
+}
+
+// parsePositiveRunId 将字符串形式的 run_id 规范化为正整数；非法值返回 0。
+const parsePositiveRunId = (
+  // raw 是原始查询参数文本。
+  raw: string,
+): number => {
+  // parsed 是转换后的数值。
+  const parsed = Number(raw);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : 0;
+};
+
+// AutomationAuditPanel 展示自动化规则的全部行为日志：成功、失败、排队、跳过、待人工和已取消，并支持深链预填与运行抽屉定位。
+const AutomationAuditPanel: React.FC<AutomationAuditPanelProps> = ({
+  accountId,
+  accountLabel,
+  initialOrderId,
+  initialRunId,
+  deepLinkNonce = 0,
+}) => {
+  // initialUrlParams 仅在面板独立挂载且父级未传深链参数时兜底读取一次地址栏参数。
+  const initialUrlParams = useRef<{ /** orderId 是地址栏读取到的订单号。 */ orderId: string; /** runId 是地址栏读取到的运行标识。 */ runId: number } | null>(null);
+  if (initialUrlParams.current === null) {
+    // urlOrderId 是地址栏中的 order_id 参数。
+    const urlOrderId = initialOrderId ? '' : readUrlSearchParam('order_id');
+    // urlRunId 是地址栏中的 run_id 参数。
+    const urlRunId = initialRunId ? 0 : parsePositiveRunId(readUrlSearchParam('run_id'));
+    initialUrlParams.current = { orderId: urlOrderId, runId: urlRunId };
+  }
+  // effectiveInitialOrderId 是首次挂载时生效的订单号筛选初值。
+  const effectiveInitialOrderId = (initialOrderId ?? initialUrlParams.current.orderId).trim();
+  // effectiveInitialRunId 是首次挂载时生效的自动打开运行标识。
+  const effectiveInitialRunId = initialRunId && initialRunId > 0 ? initialRunId : initialUrlParams.current.runId;
   // log 保存规则日志当前页、筛选条件和操作。
-  const log = useAutomationAuditLog(accountId);
+  const log = useAutomationAuditLog(accountId, effectiveInitialOrderId);
   // searchDraft 是订单号搜索输入框的草稿，提交后才应用到查询。
-  const [searchDraft, setSearchDraft] = useState('');
-  // selected 是当前打开时间线的事件；为 null 表示未打开。
-  const [selected, setSelected] = useState<AutomationAuditEvent | null>(null);
+  const [searchDraft, setSearchDraft] = useState(effectiveInitialOrderId);
+  // selected 是当前打开时间线的运行目标；为 null 表示未打开。
+  const [selected, setSelected] = useState<SelectedAuditRun | null>(
+    effectiveInitialRunId > 0 ? { runId: effectiveInitialRunId, orderId: effectiveInitialOrderId } : null,
+  );
+  // handledNonceRef 记录最近一次由父级深链触发并处理的序号，避免重复覆盖用户手动操作。
+  const handledNonceRef = useRef(deepLinkNonce);
+
+  useEffect(
+    // 独立深链清理与 popstate 监听副作用：当面板直接消费 URL 参数时清理地址栏并在历史变化时响应新参数。
+    () => {
+      if (initialUrlParams.current && (initialUrlParams.current.orderId || initialUrlParams.current.runId > 0)) {
+        clearUrlSearchParams(['tab', 'order_id', 'run_id']);
+      }
+      // handlePopState 响应面板直接挂载期间的浏览器深链参数更新。
+      const handlePopState = () => {
+        // nextOrderId 是地址栏更新后的订单号参数。
+        const nextOrderId = readUrlSearchParam('order_id');
+        // nextRunId 是地址栏更新后的运行标识参数。
+        const nextRunId = parsePositiveRunId(readUrlSearchParam('run_id'));
+        if (!nextOrderId && nextRunId <= 0) return;
+        clearUrlSearchParams(['tab', 'order_id', 'run_id']);
+        if (nextOrderId) {
+          setSearchDraft(nextOrderId);
+          log.applySearch(nextOrderId);
+        }
+        if (nextRunId > 0) {
+          setSelected({ runId: nextRunId, orderId: nextOrderId });
+        }
+      };
+      window.addEventListener('popstate', handlePopState);
+      return /* 清理函数移除 popstate 监听器。 */ () => window.removeEventListener('popstate', handlePopState);
+    },
+    [log.applySearch],
+  );
+
+  useEffect(
+    // 父级深链同步副作用：当 Rules 页面再次消费深链并递增 deepLinkNonce 时同步搜索词与运行抽屉。
+    () => {
+      if (deepLinkNonce === handledNonceRef.current) return;
+      handledNonceRef.current = deepLinkNonce;
+      // nextOrderId 是新一轮深链传入的规范化订单号。
+      const nextOrderId = (initialOrderId ?? '').trim();
+      if (nextOrderId) {
+        setSearchDraft(nextOrderId);
+        log.applySearch(nextOrderId);
+      }
+      if (initialRunId && initialRunId > 0) {
+        setSelected({ runId: initialRunId, orderId: nextOrderId });
+      }
+    },
+    [deepLinkNonce, initialOrderId, initialRunId, log.applySearch],
+  );
+
   // events 是当前页事件。
   const events = log.page?.events ?? [];
   // totalPages 是总页数，首次加载完成前按 1 处理。
@@ -63,7 +152,7 @@ const AutomationAuditPanel: React.FC<AutomationAuditPanelProps> = ({ accountId, 
               // meta 是该事件状态的徽标信息。
               const meta = auditStatusMeta(event.status);
               return (
-                <tr key={event.id} className={`border-t border-gray-50 ${event.runId > 0 ? 'cursor-pointer hover:bg-gray-50' : ''}`} onClick={/* 当前回调在事件关联运行时打开时间线。 */ () => { if (event.runId > 0) setSelected(event); }}>
+                <tr key={event.id} className={`border-t border-gray-50 ${event.runId > 0 ? 'cursor-pointer hover:bg-gray-50' : ''}`} onClick={/* 当前回调在事件关联运行时打开时间线。 */ () => { if (event.runId > 0) setSelected({ runId: event.runId, orderId: event.orderId }); }}>
                   <td className="px-4 py-3 whitespace-nowrap text-gray-500">{new Date(event.createdAtMs).toLocaleString()}</td>
                   <td className="px-4 py-3">{accountLabel(event.cookieId)}</td>
                   <td className="px-4 py-3 font-mono text-xs">{event.orderId || '-'}</td>

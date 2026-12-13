@@ -113,6 +113,8 @@ export interface Order {
   item_price?: string;
   /** 买家平台标识。 */
   buyer_id: string;
+  /** 关联买家会话标识，后端提供时可用于直达聊天会话。 */
+  chat_id?: string;
   /** 商品规格名称，由单笔订单同步从平台详情写入；为空表示平台未返回或该订单尚未单笔同步。 */
   spec_name?: string;
   /** 商品规格值，与 spec_name 成对出现；为空表示平台未返回或该订单尚未单笔同步。 */
@@ -178,6 +180,8 @@ export interface OrderDTOResponse {
   item_image: string;
   /** 买家平台标识。 */
   buyer_id: string;
+  /** 可选关联会话标识。 */
+  chat_id?: string;
   /** 商品规格名称。 */
   spec_name: string;
   /** 商品规格值。 */
@@ -440,6 +444,18 @@ export interface OrderRefreshJobCancelResponse {
 export interface OrderDeliveredCard {
   /** 售出记录主键。 */
   id: number;
+  /** 所属卡密组主键；历史记录无关联时为 0。 */
+  cardId: number;
+  /** 关联平台订单号。 */
+  orderId: string;
+  /** 关联自动化运行标识；非自动发货记录为 0。 */
+  runId: number;
+  /** 发出时的卡密单份成本快照（单位：分）；0 表示未设置成本。 */
+  costCents: number;
+  /** 买家昵称快照。 */
+  buyerName: string;
+  /** 买家备注快照。 */
+  buyerNote: string;
   /** 发出的卡密正文或 API 返回内容。 */
   content: string;
   /** sold 为已确认发给买家，reserved 为发送结果待人工核对。 */

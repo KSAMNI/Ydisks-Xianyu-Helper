@@ -41,9 +41,14 @@ export interface AutomationAuditLogResult {
 
 // useAutomationAuditLog 加载规则日志。cookieId 来自页面顶部的账号选择；账号变化时调用方应通过 key 重新挂载以重置分页。
 // 每次查询使用独立 AbortController，条件变化或卸载会取消旧请求，过期响应不会覆盖当前结果。
-export const useAutomationAuditLog = (cookieId: string): AutomationAuditLogResult => {
+export const useAutomationAuditLog = (
+  // cookieId 是外部传入的账号筛选值，为空表示查询全部账号。
+  cookieId: string,
+  // initialSearch 是深链进入时预填的订单号初始搜索词。
+  initialSearch = '',
+): AutomationAuditLogResult => {
   // filters 保存用户选择的筛选、搜索和分页条件，属于瞬时 UI 状态；账号由参数提供，不重复存放。
-  const [filters, setFilters] = useState({ status: '' as AutomationAuditStatus | '', triggerType: '', search: '', page: 1 });
+  const [filters, setFilters] = useState({ status: '' as AutomationAuditStatus | '', triggerType: '', search: initialSearch.trim(), page: 1 });
   // page 保存最近一次成功的服务端结果。
   const [page, setPageData] = useState<AutomationAuditPage | null>(null);
   // loading 表示查询进行中。
