@@ -6,6 +6,8 @@ import type { Card,CardAppendResponse,CardBatchResponse } from './api';
 export interface AddCardForm extends ImageSourceDraft {
   /** unit_cost_cents 是每条卡密的非负整数分成本；默认0表示未设置。 */
   unit_cost_cents?: number;
+  /** stock_alert_threshold 是触发库存告急通知的剩余条数阈值；0 表示关闭告警，默认0。 */
+  stock_alert_threshold?: number;
   // name 是卡密组名称。
   name: string;
   // type 是卡密交付类型。

@@ -536,11 +536,13 @@ func (i *Items) AllTitles(ctx context.Context) (map[string]string, error) {
 // CardFull 卡券完整信息（CRUD 用）。
 type CardFull struct {
 	// UnitCostCents 是每条卡密的非负单位成本，单位分；售出时进入独立台账快照，不参与规则匹配。
-	UnitCostCents int64  `json:"-"`
-	ID            int64  `json:"id"`
-	Name          string `json:"name"`
-	Type          string `json:"type"`
-	APIConfig     string `json:"api_config"`
+	UnitCostCents int64 `json:"-"`
+	// StockAlertThreshold 是库存告急阈值（条）；data 卡密剩余可用行数低于该值时提醒，0 表示关闭。
+	StockAlertThreshold int    `json:"stock_alert_threshold"`
+	ID                  int64  `json:"id"`
+	Name                string `json:"name"`
+	Type                string `json:"type"`
+	APIConfig           string `json:"api_config"`
 	// APIConfigSummary 是脱敏查询路径使用的摘要；数据库层不会把完整模板交给上层。
 	APIConfigSummary *CardAPIConfigSummary `json:"-"`
 	TextContent      string                `json:"text_content"`
@@ -577,10 +579,10 @@ func (c *Cards) Get(ctx context.Context, cardID int64) (*CardFull, error) {
 	// err 用于本次流程后续判断的err
 	err := c.DB.QueryRowContext(ctx,
 		`SELECT id, name, type, api_config, text_content, data_content, image_url, image_path, description,
-		        enabled, delay_seconds, is_multi_spec, spec_name, spec_value, user_id, unit_cost_cents
+		        enabled, delay_seconds, is_multi_spec, spec_name, spec_value, user_id, unit_cost_cents, stock_alert_threshold
 		 FROM cards WHERE id=?`, cardID).Scan(
 		&cf.ID, &cf.Name, &cf.Type, &apiCfg, &textContent, &dataContent, &imageURL, &cf.ImagePath, &desc,
-		&enabled, &cf.DelaySeconds, &isMultiSpec, &specName, &specValue, &cf.UserID, &cf.UnitCostCents)
+		&enabled, &cf.DelaySeconds, &isMultiSpec, &specName, &specValue, &cf.UserID, &cf.UnitCostCents, &cf.StockAlertThreshold)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
@@ -606,7 +608,7 @@ func (c *Cards) AllForUser(ctx context.Context, userID int64) ([]CardFull, error
 	// rows、err 用于本次流程后续判断的rows、err
 	rows, err := c.DB.QueryContext(ctx,
 		`SELECT id, name, type, api_config, text_content, data_content, image_url, image_path, description,
-		        enabled, delay_seconds, is_multi_spec, spec_name, spec_value, user_id, unit_cost_cents
+		        enabled, delay_seconds, is_multi_spec, spec_name, spec_value, user_id, unit_cost_cents, stock_alert_threshold
 		 FROM cards WHERE user_id=? ORDER BY id DESC`, userID)
 	if err != nil {
 		return nil, err
@@ -623,7 +625,7 @@ func (c *Cards) AllForUser(ctx context.Context, userID int64) ([]CardFull, error
 		var apiCfg, textContent, dataContent, imageURL, specName, specValue, desc sql.NullString
 		if // err 用于本次流程后续判断的err
 		err := rows.Scan(&cf.ID, &cf.Name, &cf.Type, &apiCfg, &textContent, &dataContent, &imageURL, &cf.ImagePath, &desc,
-			&enabled, &cf.DelaySeconds, &isMultiSpec, &specName, &specValue, &cf.UserID, &cf.UnitCostCents); err != nil {
+			&enabled, &cf.DelaySeconds, &isMultiSpec, &specName, &specValue, &cf.UserID, &cf.UnitCostCents, &cf.StockAlertThreshold); err != nil {
 			return nil, err
 		}
 		if cf.APIConfig, err = c.decryptAPIConfig(cf.Type, cf.UserID, apiCfg.String); err != nil {
@@ -647,6 +649,9 @@ func (c *Cards) Create(ctx context.Context, cf *CardFull) (int64, error) {
 	if cf.UnitCostCents < 0 {
 		return 0, errors.New("单位成本必须是非负整数分")
 	}
+	if cf.StockAlertThreshold < 0 {
+		return 0, errors.New("库存告急阈值必须是非负整数条")
+	}
 	// apiConfig 保存写入数据库前按用户所有权加密后的 API 请求模板。
 	apiConfig, err := c.encryptAPIConfig(cf.Type, cf.UserID, cf.APIConfig)
 	if err != nil {
@@ -654,11 +659,11 @@ func (c *Cards) Create(ctx context.Context, cf *CardFull) (int64, error) {
 	}
 	return insertReturningID(ctx, c.DB, c.Dialect,
 		`INSERT INTO cards (name, type, api_config, text_content, data_content, image_url, image_path, description,
-		    enabled, delay_seconds, is_multi_spec, spec_name, spec_value, user_id, unit_cost_cents)
-		 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		    enabled, delay_seconds, is_multi_spec, spec_name, spec_value, user_id, unit_cost_cents, stock_alert_threshold)
+		 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		cf.Name, cf.Type, nullable(apiConfig), nullable(cf.TextContent), nullable(cf.DataContent),
 		nullable(cf.ImageURL), cf.ImagePath, nullable(cf.Description), boolToInt(cf.Enabled), cf.DelaySeconds,
-		boolToInt(cf.IsMultiSpec), nullable(cf.SpecName), nullable(cf.SpecValue), cf.UserID, cf.UnitCostCents)
+		boolToInt(cf.IsMultiSpec), nullable(cf.SpecName), nullable(cf.SpecValue), cf.UserID, cf.UnitCostCents, cf.StockAlertThreshold)
 }
 
 // Update 更新卡券。
@@ -683,7 +688,10 @@ func (c *Cards) updateCard(ctx context.Context, cf *CardFull, guard string, guar
 	if cf.UnitCostCents < 0 {
 		return false, errors.New("单位成本必须是非负整数分")
 	}
-	// apiConfig 保存更新写入数据库前按用户所有权加密后的 API 请求模板。
+	if cf.StockAlertThreshold < 0 {
+		return false, errors.New("库存告急阈值必须是非负整数条")
+	}
+	// apiConfig 保存更新写入数据库前按用户所有权加密的 API 请求模板。
 	apiConfig, err := c.encryptAPIConfig(cf.Type, cf.UserID, cf.APIConfig)
 	if err != nil {
 		return false, err
@@ -691,12 +699,12 @@ func (c *Cards) updateCard(ctx context.Context, cf *CardFull, guard string, guar
 	// args 保存 SET 字段、主键和可选守卫条件的参数，顺序与 SQL 占位符一致。
 	args := []any{cf.Name, cf.Type, nullable(apiConfig), nullable(cf.TextContent), nullable(cf.DataContent),
 		nullable(cf.ImageURL), cf.ImagePath, nullable(cf.Description), boolToInt(cf.Enabled), cf.DelaySeconds,
-		boolToInt(cf.IsMultiSpec), nullable(cf.SpecName), nullable(cf.SpecValue), cf.UnitCostCents, cf.ID}
+		boolToInt(cf.IsMultiSpec), nullable(cf.SpecName), nullable(cf.SpecValue), cf.UnitCostCents, cf.StockAlertThreshold, cf.ID}
 	args = append(args, guardArgs...)
 	// result 保存更新语句的执行结果，用于判断守卫条件是否命中。
 	result, err := c.DB.ExecContext(ctx,
 		`UPDATE cards SET name=?, type=?, api_config=?, text_content=?, data_content=?, image_url=?, image_path=?,
-		    description=?, enabled=?, delay_seconds=?, is_multi_spec=?, spec_name=?, spec_value=?, unit_cost_cents=?, updated_at=CURRENT_TIMESTAMP
+		    description=?, enabled=?, delay_seconds=?, is_multi_spec=?, spec_name=?, spec_value=?, unit_cost_cents=?, stock_alert_threshold=?, updated_at=CURRENT_TIMESTAMP
 		 WHERE id=?`+guard, args...)
 	if err != nil {
 		return false, err
@@ -714,8 +722,11 @@ func (c *Cards) UpdateDataMetadata(ctx context.Context, cf *CardFull) error {
 	if cf.UnitCostCents < 0 {
 		return errors.New("单位成本必须是非负整数分")
 	}
+	if cf.StockAlertThreshold < 0 {
+		return errors.New("库存告急阈值必须是非负整数条")
+	}
 	// err 保存元数据更新的数据库错误。
-	_, err := c.DB.ExecContext(ctx, `UPDATE cards SET name=?,type=?,description=?,enabled=?,delay_seconds=?,is_multi_spec=?,spec_name=?,spec_value=?,unit_cost_cents=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND type='data'`, cf.Name, cf.Type, nullable(cf.Description), boolToInt(cf.Enabled), cf.DelaySeconds, boolToInt(cf.IsMultiSpec), nullable(cf.SpecName), nullable(cf.SpecValue), cf.UnitCostCents, cf.ID)
+	_, err := c.DB.ExecContext(ctx, `UPDATE cards SET name=?,type=?,description=?,enabled=?,delay_seconds=?,is_multi_spec=?,spec_name=?,spec_value=?,unit_cost_cents=?,stock_alert_threshold=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND type='data'`, cf.Name, cf.Type, nullable(cf.Description), boolToInt(cf.Enabled), cf.DelaySeconds, boolToInt(cf.IsMultiSpec), nullable(cf.SpecName), nullable(cf.SpecValue), cf.UnitCostCents, cf.StockAlertThreshold, cf.ID)
 	return err
 }
 
@@ -735,11 +746,15 @@ func (c *Cards) decryptAPIConfig(cardType string, userID int64, value string) (s
 	return c.codec.decrypt(cardAPIConfigScope, fmt.Sprint(userID), value)
 }
 
-// Delete 删除卡券。
+// Delete 删除卡券，并尽力清理该卡密组的库存告急提醒状态。
 func (c *Cards) Delete(ctx context.Context, cardID int64) error {
-	// err 用于本次流程后续判断的err
-	_, err := c.DB.ExecContext(ctx, `DELETE FROM cards WHERE id=?`, cardID)
-	return err
+	// err 保存删除卡密组行的数据库错误。
+	if _, err := c.DB.ExecContext(ctx, `DELETE FROM cards WHERE id=?`, cardID); err != nil {
+		return err
+	}
+	// 状态清理失败不影响删除结果：三种方言的主键都不复用，残留状态不会命中新卡密组。
+	_, _ = c.DB.ExecContext(ctx, `DELETE FROM card_stock_alerts WHERE card_id=?`, cardID)
+	return nil
 }
 
 // nullable 封装nullable业务协调。

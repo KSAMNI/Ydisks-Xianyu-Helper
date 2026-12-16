@@ -237,6 +237,9 @@ const CardList: React.FC = () => {
                         {card.description || '-'}
                       </span>
                       <span className="block text-xs text-gray-400">单位成本：{card.unit_cost_cents ? `¥${(card.unit_cost_cents / 100).toFixed(2)}` : '未设置'}</span>
+                      {card.stock_alert_threshold ? (
+                        <span className="block text-xs text-amber-600">库存告急：低于 {card.stock_alert_threshold} 条</span>
+                      ) : null}
                     </td>
                     <td className="px-2 py-5">
                       <button
@@ -430,6 +433,10 @@ const CardList: React.FC = () => {
                   <input aria-label="单位成本（分）" type="number" min="0" step="1" value={editForm.unit_cost_cents ?? 0} onChange={/* e 是成本输入事件，保留小数以便保存时严格拒绝而不静默截断。 */ e => setEditForm(/* current 是当前编辑草稿，成本不改变库存与 API 模板。 */ current => ({...current, unit_cost_cents: Number(e.target.value)}))} className="w-full ios-input px-4 py-3 rounded-xl" />
                   <span className="text-xs text-gray-500">0 表示未设置成本；修改不影响历史售出记录。</span>
                 </label>
+                <label className="block text-sm font-bold text-gray-700">库存告急阈值（条）
+                  <input aria-label="库存告急阈值（条）" type="number" min="0" step="1" value={editForm.stock_alert_threshold ?? 0} onChange={/* e 是阈值输入事件，保留小数以便保存时严格拒绝而不静默截断。 */ e => setEditForm(/* current 是当前编辑草稿，阈值不改变库存与 API 模板。 */ current => ({...current, stock_alert_threshold: Number(e.target.value)}))} className="w-full ios-input px-4 py-3 rounded-xl" />
+                  <span className="text-xs text-gray-500">剩余库存低于该数值时发送库存告急通知，0 表示关闭。</span>
+                </label>
 
                 {/* 延时发货时间 */}
                 <div>
@@ -609,6 +616,10 @@ const CardList: React.FC = () => {
                 <label className="block text-sm font-bold text-gray-700">单位成本（分）
                   <input aria-label="单位成本（分）" type="number" min="0" step="1" value={addForm.unit_cost_cents ?? 0} onChange={/* e 是成本输入事件，不使用 parseInt 截断小数。 */ e => setAddForm(/* current 是当前新增草稿。 */ current => ({...current, unit_cost_cents: Number(e.target.value)}))} className="w-full ios-input px-4 py-3 rounded-xl" />
                   <span className="text-xs text-gray-500">每条 data/API 卡密的成本，0 表示未设置。</span>
+                </label>
+                <label className="block text-sm font-bold text-gray-700">库存告急阈值（条）
+                  <input aria-label="库存告急阈值（条）" type="number" min="0" step="1" value={addForm.stock_alert_threshold ?? 0} onChange={/* e 是阈值输入事件，保留小数以便保存时严格拒绝而不静默截断。 */ e => setAddForm(/* current 是当前新增草稿，阈值不改变库存内容与 API 模板。 */ current => ({...current, stock_alert_threshold: Number(e.target.value)}))} className="w-full ios-input px-4 py-3 rounded-xl" />
+                  <span className="text-xs text-gray-500">剩余库存低于该数值时发送库存告急通知，0 表示关闭。</span>
                 </label>
                 <div className="grid grid-cols-1 sm:grid-cols-[1fr_180px] gap-4">
                   <div className="space-y-2">

@@ -46,6 +46,8 @@ func (e *ValidationError) Error() string {
 type Card struct {
 	// UnitCostCents 是每条 data/API 卡密的非负单位成本，单位分；零表示未设置，独立于发货规则。
 	UnitCostCents int64
+	// StockAlertThreshold 是库存告急阈值（条）；data 卡密剩余可用行数低于该值时提醒，零表示关闭提醒。
+	StockAlertThreshold int
 	// ID 是卡券组的持久化标识。
 	ID int64
 	// Name 是用户可见的卡券组名称。
@@ -86,6 +88,8 @@ type Card struct {
 type Draft struct {
 	// UnitCostCents 是可编辑单位成本，单位分；nil 表示更新时保留原成本，创建时默认零。
 	UnitCostCents *int64
+	// StockAlertThreshold 是可编辑库存告急阈值（条）；nil 表示更新时保留旧值，创建时默认零（关闭提醒）。
+	StockAlertThreshold *int
 	// Name 是用户可见的卡券组名称。
 	Name string
 	// Type 是 text、data、image 或历史兼容的 api 类型。
@@ -268,6 +272,9 @@ func (s *Service) Update(ctx context.Context, userID, cardID int64, draft Draft)
 	if draft.UnitCostCents == nil {
 		draft.UnitCostCents = &existing.UnitCostCents
 	}
+	if draft.StockAlertThreshold == nil {
+		draft.StockAlertThreshold = &existing.StockAlertThreshold
+	}
 	if draft.Type == "api" {
 		// normalized、normalizeErr 合并脱敏编辑请求与数据库中未展示的旧模板。
 		normalized, normalizeErr := normalizeAPIConfig(draft.APIConfig, existing.APIConfig)
@@ -327,6 +334,9 @@ func (s *Service) Update(ctx context.Context, userID, cardID int64, draft Draft)
 func validateDataMetadataDraft(draft Draft) error {
 	if draft.UnitCostCents != nil && *draft.UnitCostCents < 0 {
 		return &ValidationError{Message: "单位成本必须是非负整数分"}
+	}
+	if draft.StockAlertThreshold != nil && *draft.StockAlertThreshold < 0 {
+		return &ValidationError{Message: "库存告急阈值必须是非负整数条"}
 	}
 	if draft.Name == "" || draft.Type != "data" {
 		return &ValidationError{Message: "名称和类型不能为空"}
@@ -419,6 +429,9 @@ func validateDraft(draft Draft) error {
 	if draft.UnitCostCents != nil && *draft.UnitCostCents < 0 {
 		return &ValidationError{Message: "单位成本必须是非负整数分"}
 	}
+	if draft.StockAlertThreshold != nil && *draft.StockAlertThreshold < 0 {
+		return &ValidationError{Message: "库存告急阈值必须是非负整数条"}
+	}
 	if draft.Name == "" || draft.Type == "" {
 		return &ValidationError{Message: "名称和类型不能为空"}
 	}
@@ -467,9 +480,15 @@ func cardFromDraft(cardID, userID int64, draft Draft) Card {
 	if draft.UnitCostCents != nil {
 		costCents = *draft.UnitCostCents
 	}
+	// stockAlertThreshold 保存明确提交的库存告急阈值（条）；未提交时默认 0 表示关闭提醒。
+	stockAlertThreshold := 0
+	if draft.StockAlertThreshold != nil {
+		stockAlertThreshold = *draft.StockAlertThreshold
+	}
 	return Card{
-		UnitCostCents: costCents,
-		ID:            cardID, Name: draft.Name, Type: draft.Type, APIConfig: draft.APIConfig,
+		UnitCostCents:       costCents,
+		StockAlertThreshold: stockAlertThreshold,
+		ID:                  cardID, Name: draft.Name, Type: draft.Type, APIConfig: draft.APIConfig,
 		TextContent: draft.TextContent, DataContent: draft.DataContent, ImageURL: draft.ImageURL, ImagePath: draft.ImagePath,
 		Description: draft.Description, Enabled: draft.Enabled, DelaySeconds: draft.DelaySeconds,
 		IsMultiSpec: draft.IsMultiSpec, SpecName: draft.SpecName, SpecValue: draft.SpecValue, UserID: userID,

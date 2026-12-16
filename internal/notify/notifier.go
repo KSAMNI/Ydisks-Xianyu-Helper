@@ -43,7 +43,9 @@ const (
 	EventManualDeliveryResult = "manual_delivery_result"
 	// EventManualInterventionRequired 表示自动化已停止且必须由用户人工判断或处理。
 	EventManualInterventionRequired = "manual_intervention_required"
-	EventSystemError                = "system_error"
+	// EventStockLow 表示卡密组剩余库存低于配置阈值时的库存告急通知；与交易结果分类独立订阅。
+	EventStockLow    = "stock_low"
+	EventSystemError = "system_error"
 	// legacyNotifierOperationTimeout 是兼容无 Context 通知与等待入口的最长数据库或网络预算。
 	legacyNotifierOperationTimeout = 10 * time.Second
 )
@@ -172,31 +174,74 @@ func (n *Notifier) NotifyDelivery(accountID, buyerName, buyerID, itemID, message
 // runID 与 status 共同构成稳定幂等键：同一次恢复重复报告同一终态时不会重复入队；
 // 状态改变时保留独立通知，便于人工核对后继续执行的运行报告最终结果。
 func (n *Notifier) NotifyAutomationRun(ctx context.Context, runID int64, accountID, buyerID, itemID, status, message, chatID string) {
-	n.notifyAutomationRun(ctx, EventDeliveryResult, runID, accountID, buyerID, itemID, status, message, chatID)
+	n.notifyAutomationRun(ctx, EventDeliveryResult, runID, accountID, buyerID, itemID, status, message, chatID, nil)
+}
+
+// NotifyAutomationRunDetail 与 NotifyAutomationRun 相同，但附带调用方补充的业务展示字段。
+// fields 是中文标签到展示值的映射，只允许买家昵称、订单号、规格、数量、金额和时间等非敏感信息，不得包含卡密正文或凭证。
+func (n *Notifier) NotifyAutomationRunDetail(ctx context.Context, runID int64, accountID, buyerID, itemID, status, message, chatID string, fields map[string]string) {
+	n.notifyAutomationRun(ctx, EventDeliveryResult, runID, accountID, buyerID, itemID, status, message, chatID, fields)
 }
 
 // NotifyAutomationRunForTrigger 将自动化运行终态按具体触发类别持久化到 outbox。
 // triggerType 使用 automation 包的稳定触发编码；未知编码回退到旧交易事件，保证兼容调用方仍能收到通知。
 func (n *Notifier) NotifyAutomationRunForTrigger(ctx context.Context, triggerType string, runID int64, accountID, buyerID, itemID, status, message, chatID string) {
-	n.notifyAutomationRun(ctx, automationEventType(triggerType), runID, accountID, buyerID, itemID, status, message, chatID)
+	n.notifyAutomationRun(ctx, automationEventType(triggerType), runID, accountID, buyerID, itemID, status, message, chatID, nil)
 }
 
-// notifyAutomationRun 统一处理自动化终态通知的输入校验、格式化和幂等入队。
-func (n *Notifier) notifyAutomationRun(ctx context.Context, eventType string, runID int64, accountID, buyerID, itemID, status, message, chatID string) {
+// NotifyAutomationRunForTriggerDetail 与 NotifyAutomationRunForTrigger 相同，但附带调用方补充的业务展示字段。
+// fields 是中文标签到展示值的映射，只允许非敏感展示信息，不得包含卡密正文或凭证。
+func (n *Notifier) NotifyAutomationRunForTriggerDetail(ctx context.Context, triggerType string, runID int64, accountID, buyerID, itemID, status, message, chatID string, fields map[string]string) {
+	n.notifyAutomationRun(ctx, automationEventType(triggerType), runID, accountID, buyerID, itemID, status, message, chatID, fields)
+}
+
+// notifyAutomationRun 统一处理自动化终态通知的输入校验、格式化和幂等入队；fields 是调用方补充的业务展示字段，可为空。
+func (n *Notifier) notifyAutomationRun(ctx context.Context, eventType string, runID int64, accountID, buyerID, itemID, status, message, chatID string, fields map[string]string) {
 	// event、idempotencyKey、ok 保存构造出的通知事件、稳定幂等键及入参是否有效。
-	event, idempotencyKey, ok := n.automationRunEvent(eventType, runID, accountID, buyerID, itemID, status, message, chatID)
+	event, idempotencyKey, ok := n.automationRunEvent(eventType, runID, accountID, buyerID, itemID, status, message, chatID, fields)
 	if !ok {
 		return
 	}
 	n.notifyEvent(ctx, event, idempotencyKey)
 }
 
+// NotifyStockLow 将卡密组库存告急通知写入 outbox；正文只包含卡密组名称、剩余数量与阈值，不含任何卡密正文。
+// ctx 控制入队生命周期；accountID 是触发发货的账号，idempotencyKey 必须由卡密组和告警序号构成以保证同一轮告急只提醒一次。
+func (n *Notifier) NotifyStockLow(ctx context.Context, accountID string, cardID int64, cardName string, remaining, threshold int64, idempotencyKey string) {
+	if n == nil || strings.TrimSpace(accountID) == "" || cardID <= 0 || strings.TrimSpace(idempotencyKey) == "" {
+		return
+	}
+	// name 是用于通知展示的卡密组名称；缺失时退化为带标识的默认名称。
+	name := fallback(strings.TrimSpace(cardName), fmt.Sprintf("卡密组 #%d", cardID))
+	// message 汇总库存告急的卡密组、剩余数量与阈值，提醒用户及时补货。
+	message := fmt.Sprintf("卡密组「%s」剩余库存 %d 条，已低于告警阈值 %d 条，请及时补货。", name, remaining, threshold)
+	n.notifyEvent(ctx, NotificationEvent{
+		AccountID: accountID,
+		Type:      EventStockLow,
+		Level:     "warn",
+		Title:     "库存告急",
+		Body:      message,
+		Fields: map[string]string{
+			"卡密组":   name,
+			"卡密组ID": fmt.Sprintf("%d", cardID),
+			"剩余库存":  fmt.Sprintf("%d 条", remaining),
+			"告警阈值":  fmt.Sprintf("%d 条", threshold),
+		},
+	}, strings.TrimSpace(idempotencyKey))
+}
+
 // PrepareAutomationRunOutbox 只计算自动化运行终态通知应写入的 outbox 记录，不执行任何写入。
 // 调用方（数据库仓储）必须在推进业务状态的同一事务内写入这些记录，使「状态变化」与「通知」要么同时生效、要么同时不生效。
 // 没有启用渠道、订阅不匹配或入参无效时返回空切片；渠道查询失败返回错误，调用方应放弃本轮并稍后重试。
 func (n *Notifier) PrepareAutomationRunOutbox(ctx context.Context, triggerType string, runID int64, accountID, buyerID, itemID, status, message, chatID string) ([]db.NotificationOutboxInput, error) {
+	return n.PrepareAutomationRunOutboxDetail(ctx, triggerType, runID, accountID, buyerID, itemID, status, message, chatID, nil)
+}
+
+// PrepareAutomationRunOutboxDetail 与 PrepareAutomationRunOutbox 相同，但附带调用方补充的业务展示字段。
+// fields 是中文标签到展示值的映射，只允许非敏感展示信息，不得包含卡密正文或凭证。
+func (n *Notifier) PrepareAutomationRunOutboxDetail(ctx context.Context, triggerType string, runID int64, accountID, buyerID, itemID, status, message, chatID string, fields map[string]string) ([]db.NotificationOutboxInput, error) {
 	// event、idempotencyKey、ok 保存构造出的通知事件、稳定幂等键及入参是否有效。
-	event, idempotencyKey, ok := n.automationRunEvent(automationEventType(triggerType), runID, accountID, buyerID, itemID, status, message, chatID)
+	event, idempotencyKey, ok := n.automationRunEvent(automationEventType(triggerType), runID, accountID, buyerID, itemID, status, message, chatID, fields)
 	if !ok || n.repository == nil || ctx == nil {
 		return nil, nil
 	}
@@ -212,7 +257,8 @@ func (n *Notifier) PrepareAutomationRunOutbox(ctx context.Context, triggerType s
 }
 
 // automationRunEvent 校验输入并构造自动化终态通知事件及其稳定幂等键；ok 为 false 表示输入无效应被忽略。
-func (n *Notifier) automationRunEvent(eventType string, runID int64, accountID, buyerID, itemID, status, message, chatID string) (event NotificationEvent, idempotencyKey string, ok bool) {
+// fields 是调用方补充的业务展示字段，同名字段覆盖默认值，空值由格式化阶段统一忽略。
+func (n *Notifier) automationRunEvent(eventType string, runID int64, accountID, buyerID, itemID, status, message, chatID string, fields map[string]string) (event NotificationEvent, idempotencyKey string, ok bool) {
 	if n == nil || runID <= 0 || strings.TrimSpace(status) == "" {
 		if n != nil && n.logger != nil {
 			n.logger.Warn("忽略无效的自动化终态通知", "run_id", runID, "account_id", accountID, "status", status)
@@ -229,18 +275,26 @@ func (n *Notifier) automationRunEvent(eventType string, runID int64, accountID, 
 		notificationType, notificationLevel, notificationTitle = EventManualInterventionRequired, "critical", eventLabel(eventType)+"需要人工处理"
 		fallbackTypes = []string{eventType}
 	}
+	// mergedFields 先放默认展示字段，再由调用方补充的业务字段覆盖或追加，保证买家昵称等更完整的信息优先生效。
+	mergedFields := map[string]string{
+		"买家":   fmt.Sprintf("(ID: %s)", buyerID),
+		"商品ID": itemID,
+		"聊天ID": fallback(chatID, "未知"),
+	}
+	// key、value 是调用方补充字段的当前键值；只合并非空键，空值由格式化阶段统一忽略。
+	for key, value := range fields {
+		if strings.TrimSpace(key) == "" {
+			continue
+		}
+		mergedFields[key] = value
+	}
 	return NotificationEvent{
-		AccountID: accountID,
-		Type:      notificationType,
-		Level:     notificationLevel,
-		Title:     notificationTitle,
-		Body:      message,
-		Fields: map[string]string{
-			"买家":   fmt.Sprintf("(ID: %s)", buyerID),
-			"商品ID": itemID,
-			"聊天ID": fallback(chatID, "未知"),
-			"结果":   message,
-		},
+		AccountID:                 accountID,
+		Type:                      notificationType,
+		Level:                     notificationLevel,
+		Title:                     notificationTitle,
+		Body:                      message,
+		Fields:                    mergedFields,
 		SubscriptionFallbackTypes: fallbackTypes,
 	}, idempotencyKey, true
 }

@@ -200,6 +200,32 @@ describe('CardList 页面组合行为', /* 当前回调验证卡密筛选、批�
     expect(cardListMocks.loadCards).toHaveBeenCalledTimes(2);
   });
 
+  test('列表展示库存告急阈值并在新增与编辑弹窗回填提交阈值', /* 验证阈值行文案、输入约束和提交载荷。 */ async () => {
+    cardListMocks.cards = [{ ...cardFixture, stock_alert_threshold: 4 }];
+    render(<CardList />);
+    expect(screen.getByText('库存告急：低于 4 条')).toBeTruthy();
+
+    fireEvent.click(screen.getByTitle('编辑'));
+    // thresholdInput 是编辑弹窗中的库存告急阈值输入框。
+    const thresholdInput = screen.getByLabelText('库存告急阈值（条）') as HTMLInputElement;
+    expect(thresholdInput.value).toBe('4');
+    expect(thresholdInput.min).toBe('0');
+    expect(thresholdInput.step).toBe('1');
+    expect(screen.getByText('剩余库存低于该数值时发送库存告急通知，0 表示关闭。')).toBeTruthy();
+    fireEvent.change(thresholdInput, { target: { value: '6' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存更改' }));
+    await waitFor(/* waitThresholdSave 等待阈值随编辑载荷提交。 */ () => expect(cardListMocks.updateCard).toHaveBeenCalledWith(1, expect.objectContaining({ stock_alert_threshold: 6 })));
+
+    fireEvent.click(screen.getByRole('button', { name: '添加新卡密' }));
+    expect((screen.getByLabelText('库存告急阈值（条）') as HTMLInputElement).value).toBe('0');
+    fireEvent.change(screen.getByPlaceholderText('例如：VIP会员卡密'), { target: { value: '告急卡' } });
+    fireEvent.click(screen.getByRole('button', { name: '文本' }));
+    fireEvent.change(screen.getByPlaceholderText('请输入每次发货时发送的固定文字'), { target: { value: '欢迎购买' } });
+    fireEvent.change(screen.getByLabelText('库存告急阈值（条）'), { target: { value: '3' } });
+    fireEvent.click(screen.getByRole('button', { name: '添加卡密' }));
+    await waitFor(/* waitThresholdCreate 等待阈值随新增载荷提交。 */ () => expect(cardListMocks.createCard).toHaveBeenCalledWith(expect.objectContaining({ stock_alert_threshold: 3 })));
+  });
+
   test('API 卡密使用三段请求编辑器并支持切换正文类型', /* 当前回调验证 API 地址、Headers、Params、Body 和 Content-Type 控件。 */ async () => {
     render(<CardList />);
     fireEvent.click(screen.getByText('添加新卡密'));

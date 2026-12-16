@@ -3,6 +3,8 @@
 export interface Card {
   /** 每条 data/API 卡密的成本，单位整数分；0 表示未设置成本。 */
   unit_cost_cents?: number;
+  /** 库存告急阈值，单位条；剩余可用卡密行数低于该值时发送一次库存告急通知，0 表示关闭。 */
+  stock_alert_threshold?: number;
   /** 卡券组数值主键。 */
   id: number;
   /** 卡券组名称。 */

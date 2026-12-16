@@ -198,9 +198,9 @@ func TestMigrate_ExistingAutomationRunsReceiveEmptyDeliveryProof(t *testing.T) {
 	if enabledAutoConsign != 1 || disabledAutoConsign != 0 {
 		t.Fatalf("迁移回填 auto_consign 错误: enabled=%d disabled=%d", enabledAutoConsign, disabledAutoConsign)
 	}
-	// finalVersion、versionErr 验证历史迁移及本轮追加的 Token 阻断、人工归属、卡密成本和求花开关均完成。
+	// finalVersion、versionErr 验证历史迁移及本轮追加的 Token 阻断、人工归属、卡密成本、求花开关和库存告急均完成。
 	finalVersion, versionErr := goose.GetDBVersion(rawDB)
-	if versionErr != nil || finalVersion != 71 {
+	if versionErr != nil || finalVersion != 72 {
 		t.Fatalf("final migration version=%d err=%v", finalVersion, versionErr)
 	}
 	if !tableExists(t, rawDB, "order_ownership_repairs") {
@@ -283,13 +283,13 @@ func TestMigrate_UpgradesDatabaseWithMainChatVersions(t *testing.T) {
 	if !columnExists(t, rawDB, "automation_rule_actions", "delivery_template_id") {
 		t.Fatal("automation_rule_actions should reference delivery templates")
 	}
-	// finalVersion、versionErr 验证迁移账本已推进到最新迁移 00066，或记录读取失败。
+	// finalVersion、versionErr 验证迁移账本已推进到最新迁移 00072，或记录读取失败。
 	finalVersion, versionErr := goose.GetDBVersion(rawDB)
 	if versionErr != nil {
 		t.Fatalf("read final migration version: %v", versionErr)
 	}
-	if finalVersion != 71 {
-		t.Fatalf("final migration version=%d, want 71", finalVersion)
+	if finalVersion != 72 {
+		t.Fatalf("final migration version=%d, want 72", finalVersion)
 	}
 	if !columnExists(t, rawDB, "keywords", "keyword_expressions") || !columnExists(t, rawDB, "keywords", "match_type") {
 		t.Fatal("keywords should include expression collection and match type columns")
@@ -441,6 +441,8 @@ func TestLatestMigrationsDownUpSQLite(t *testing.T) {
 		{"order_ownership_approvals", "expected_version"},
 		{"order_ownership_repairs", "repair_kind"},
 		{"cards", "unit_cost_cents"},
+		{"cards", "stock_alert_threshold"},
+		{"card_stock_alerts", "alert_sequence"},
 		{"card_sale_records", "cost_cents"},
 		{"account_task_settings", "auto_flower_enabled"},
 	} {
@@ -448,9 +450,9 @@ func TestLatestMigrationsDownUpSQLite(t *testing.T) {
 			t.Fatalf("column missing after re-up: %s.%s", c.table, c.col)
 		}
 	}
-	// finalVersion、versionErr 验证完整回滚后重新升级仍到达本轮追加的最新迁移 00071。
+	// finalVersion、versionErr 验证完整回滚后重新升级仍到达本轮追加的最新迁移 00072。
 	finalVersion, versionErr := goose.GetDBVersion(d)
-	if versionErr != nil || finalVersion != 71 {
+	if versionErr != nil || finalVersion != 72 {
 		t.Fatalf("final migration version=%d err=%v", finalVersion, versionErr)
 	}
 	// val 用于本次流程后续判断的val

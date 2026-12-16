@@ -68,6 +68,7 @@ export const notificationEvents: NotificationEventMeta[] = [
   { value: 'automation_auto_rate', label: '自动评价', description: '账号级自动评价达到重试上限、永久失败或需要人工核对时通知，普通失败仍会自动重试因此不通知' },
   { value: 'manual_delivery_result', label: '手动发货结果', description: '人工发货或确认发货的结果，不属于自动化任务分类' },
   { value: 'manual_intervention_required', label: '需要人工处理', description: '自动化因结果不确定、状态缺失或无法安全续跑而停止，需要用户检查订单' },
+  { value: 'stock_low', label: '库存告急', description: '卡密组剩余库存低于设定阈值时通知，补货后重新提醒' },
   { value: 'token_renewal', label: '续期通知', description: 'Cookie/token 续期和自动恢复过程' },
   { value: 'system_error', label: '系统错误', description: '后台任务或系统级异常' },
 ];

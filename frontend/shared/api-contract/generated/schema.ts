@@ -3099,6 +3099,8 @@ export interface components {
              * @description 单份卡密成本（分）；创建缺省为0，更新缺省保留旧值，显式0可清空
              */
             unit_cost_cents?: number;
+            /** @description 卡密组库存告急阈值（条）；剩余可用卡密行数低于该值时向触发发货的账号发送一次库存告急通知，0 表示关闭；创建缺省为0，更新缺省保留旧值，显式0可关闭 */
+            stock_alert_threshold?: number;
             is_multi_spec?: boolean;
             spec_name?: string;
             spec_value?: string;
@@ -3197,6 +3199,8 @@ export interface components {
              * @description 卡密单份成本（分）；编辑不改变历史售出台账快照
              */
             unit_cost_cents: number;
+            /** @description 卡密组库存告急阈值（条）；0 表示关闭 */
+            stock_alert_threshold: number;
         };
         APICardConfigMutation: {
             /** Format: uri */

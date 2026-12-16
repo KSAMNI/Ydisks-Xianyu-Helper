@@ -212,7 +212,8 @@ func NewWithDependencies(store *db.Store, senders SenderProvider, logger *slog.L
 		current: func() Notifier {
 			return center.dependencies.notifier
 		},
-		logger: center.logger,
+		logger:  center.logger,
+		details: center.runNotificationFields,
 	}
 	center.taskRunner = accountTaskCoordinator{
 		repository: newStoreAccountTaskRepository(store),
@@ -576,9 +577,12 @@ func (c *Center) executeRunActions(ctx context.Context, task Task, ruleID int64,
 
 // notifyResult 根据规则执行结果发送通知。成功且实际发出了内容才通知，
 // 避免无匹配动作的空跑刷屏；每次通知都以运行 ID 和终态持久化去重。
-// notifyResult 封装notify结果业务协调。
+// 成功收口后还会评估本次涉及的数据卡密组库存是否跌破告急阈值，并按发货账号发送一次库存告急通知。
 func (c *Center) notifyResult(ctx context.Context, task Task, runID int64, status string, sent int, errMsg string) {
 	c.notifications.notifyResult(ctx, task, runID, status, sent, errMsg)
+	if status == "success" {
+		c.notifyStockAlerts(ctx, task)
+	}
 }
 
 // notifyRunNeedsReview 封装notify运行NeedsReview业务协调。

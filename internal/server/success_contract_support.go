@@ -87,6 +87,8 @@ type cardResponse struct {
 	SoldCount int64 `json:"sold_count"`
 	// UnitCostCents 是卡密单份成本的整数分，售出后使用台账快照而不是此可编辑值。
 	UnitCostCents int64 `json:"unit_cost_cents"`
+	// StockAlertThreshold 是库存告急阈值（条）；剩余库存低于该值时通知，0 表示关闭提醒。
+	StockAlertThreshold int `json:"stock_alert_threshold"`
 }
 
 // cardBatchResponse 是卡券批量创建接口的具名响应 DTO。

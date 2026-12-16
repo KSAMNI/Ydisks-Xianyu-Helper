@@ -48,6 +48,8 @@ func eventLabel(eventType string) string {
 		return "手动发货结果"
 	case EventManualInterventionRequired:
 		return "需要人工处理"
+	case EventStockLow:
+		return "库存告急"
 	case EventSystemError:
 		return "系统错误"
 	default:

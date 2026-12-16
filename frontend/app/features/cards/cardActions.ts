@@ -9,6 +9,8 @@ import type { AddCardForm,EditCardForm } from './types';
 // emptyAddForm 创建新增卡密组表单的初始值。
 export const emptyAddForm = (): AddCardForm => ({
   unit_cost_cents: 0,
+  // stock_alert_threshold 是库存告急阈值，单位条；0 表示关闭库存告急通知。
+  stock_alert_threshold: 0,
   name: '',
   type: 'data',
   content: '',
@@ -163,6 +165,8 @@ export const useCardActions = ({ cards, loadCards }: CardActionsOptions): CardAc
     setSelectedCard(card);
     setEditForm({
       unit_cost_cents: card.unit_cost_cents ?? 0,
+      // stock_alert_threshold 回填服务端阈值，历史数据缺省按 0（关闭）展示。
+      stock_alert_threshold: card.stock_alert_threshold ?? 0,
       id: card.id,
       name: card.name || '',
       type: card.type || 'text',
@@ -208,6 +212,7 @@ export const useCardActions = ({ cards, loadCards }: CardActionsOptions): CardAc
   const handleSaveEdit = useCallback(/* saveEditAction 保存卡密编辑草稿。 */ async () => {
     if (!selectedCard || editLoading || editError) return;
     if (!Number.isSafeInteger(editForm.unit_cost_cents ?? 0) || (editForm.unit_cost_cents ?? 0) < 0) { alert('单位成本必须是非负整数分'); return; }
+    if (!Number.isSafeInteger(editForm.stock_alert_threshold ?? 0) || (editForm.stock_alert_threshold ?? 0) < 0) { alert('库存告急阈值必须是非负整数'); return; }
     if (!editForm.name?.trim()) {
       alert('请输入卡密名称');
       return;
@@ -229,6 +234,7 @@ export const useCardActions = ({ cards, loadCards }: CardActionsOptions): CardAc
       // updateData 保存映射到卡密更新接口的字段。
       const updateData: CardMutation = {
         unit_cost_cents: editForm.unit_cost_cents,
+        stock_alert_threshold: editForm.stock_alert_threshold ?? 0,
         name: editForm.name.trim(),
         type: editForm.type,
         description: editForm.description?.trim(),
@@ -281,6 +287,7 @@ export const useCardActions = ({ cards, loadCards }: CardActionsOptions): CardAc
   // handleAddCard 校验新增表单、创建卡密组并刷新库存。
   const handleAddCard = useCallback(/* addAction 创建新的卡密组。 */ async () => {
     if (!Number.isSafeInteger(addForm.unit_cost_cents ?? 0) || (addForm.unit_cost_cents ?? 0) < 0) { alert('单位成本必须是非负整数分'); return; }
+    if (!Number.isSafeInteger(addForm.stock_alert_threshold ?? 0) || (addForm.stock_alert_threshold ?? 0) < 0) { alert('库存告急阈值必须是非负整数'); return; }
     if (!addForm.name.trim()) {
       alert('请输入卡密名称');
       return;
@@ -301,6 +308,7 @@ export const useCardActions = ({ cards, loadCards }: CardActionsOptions): CardAc
       // payload 保存新增卡密组的接口载荷。
       const payload: CardMutation = {
         unit_cost_cents: addForm.unit_cost_cents ?? 0,
+        stock_alert_threshold: addForm.stock_alert_threshold ?? 0,
         name: addForm.name.trim(),
         type: addForm.type,
         description: addForm.description.trim(),

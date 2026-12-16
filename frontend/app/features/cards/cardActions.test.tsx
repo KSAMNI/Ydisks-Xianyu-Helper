@@ -83,6 +83,30 @@ describe('useCardActions 卡密动作协调器', /* 当前回调验证卡密筛�
     hook.unmount();
   });
 
+  test('库存告急阈值可编辑，小数与负数不提交，历史卡密回填零', /* 验证阈值校验与生命周期，不影响库存 CAS。 */ async () => {
+    // hook 保存当前卡密编辑状态。
+    const { hook } = createCardHook();
+    await act(/* 打开带历史阈值的卡密组。 */ async () => hook.result.current.handleEdit({ ...cardFixture, stock_alert_threshold: 3 }));
+    expect(hook.result.current.editForm.stock_alert_threshold).toBe(3);
+    act(/* current 是当前草稿，输入小数阈值必须保留并在保存时拒绝。 */ () => hook.result.current.setEditForm(current => ({ ...current, stock_alert_threshold: 1.5 })));
+    await act(/* 保存非法小数阈值不能发送请求。 */ async () => hook.result.current.handleSaveEdit());
+    expect(cardActionMocks.updateCard).not.toHaveBeenCalled();
+    expect(window.alert).toHaveBeenCalledWith('库存告急阈值必须是非负整数');
+    act(/* current 是待写入合法阈值的编辑草稿。 */ () => hook.result.current.setEditForm(current => ({ ...current, stock_alert_threshold: 5 })));
+    await act(/* 合法整数阈值随更新载荷提交。 */ async () => hook.result.current.handleSaveEdit());
+    expect(cardActionMocks.updateCard).toHaveBeenCalledWith(1, expect.objectContaining({ stock_alert_threshold: 5 }));
+    act(/* 打开新增草稿并输入负阈值。 */ () => hook.result.current.setAddForm(/* current 是待写入负阈值的新增草稿。 */ current => ({ ...current, name: '告急卡', content: '测试', stock_alert_threshold: -1 })));
+    await act(/* 新增负阈值不能发送请求。 */ async () => hook.result.current.handleAddCard());
+    expect(cardActionMocks.createCard).not.toHaveBeenCalled();
+    expect(window.alert).toHaveBeenCalledWith('库存告急阈值必须是非负整数');
+    act(/* current 是修正为合法阈值的新增草稿。 */ () => hook.result.current.setAddForm(current => ({ ...current, stock_alert_threshold: 2 })));
+    await act(/* 新增合法阈值随创建载荷提交。 */ async () => hook.result.current.handleAddCard());
+    expect(cardActionMocks.createCard).toHaveBeenCalledWith(expect.objectContaining({ stock_alert_threshold: 2 }));
+    await act(/* 打开缺少阈值字段的历史卡密。 */ async () => hook.result.current.handleEdit(cardFixture));
+    expect(hook.result.current.editForm.stock_alert_threshold).toBe(0);
+    hook.unmount();
+  });
+
   test('图片编辑拒绝非法来源并显式提交 URL 与路径清空值', /* 当前回调验证读取本地路径和修改来源的提交语义。 */ async () => {
     // hook 是图片卡密编辑动作及刷新替身。
     const { hook } = createCardHook();

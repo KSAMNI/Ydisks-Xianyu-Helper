@@ -1,6 +1,7 @@
 import { expect,test } from 'vitest';
 import type { NotificationChannel } from './api';
 import { buildNotificationPayload,emptyNotificationForm,isCurrentNotificationRequest,normalizeNotificationForm,notificationErrorMessage,notificationEventSummary,notificationEvents,validateNotificationForm } from './state';
+import { normalizeNotificationEventTypes } from './models';
 import type { NotificationForm } from './types';
 
 // createForm 创建通知渠道校验使用的最小表单对象。
@@ -85,4 +86,15 @@ test('邮件编辑保留现有 SMTP，显式替换仍需完整配置', /* preser
   expect(validateNotificationForm({ ...form, preserveSMTP: false })).toContain('SMTP 服务器');
   expect(validateNotificationForm({ ...form, config: {} })).toContain('收件邮箱');
   expect(buildNotificationPayload({ ...form, preserveSMTP: false, config: { to_email: 'new@example.com', use_custom_smtp: false } })).toMatchObject({ config: { to_email: 'new@example.com', use_custom_smtp: false } });
+});
+
+test('库存告急是独立事件类别且不随旧版交易开关展开', /* 验证 stock_low 选项展示、摘要和兼容展开边界。 */ () => {
+  // stockLowEvent 是通知事件选项中的库存告急定义。
+  const stockLowEvent = notificationEvents.find(/* event 是当前事件定义，用于定位库存告急类别。 */ event => event.value === 'stock_low');
+  expect(stockLowEvent).toMatchObject({ label: '库存告急', description: '卡密组剩余库存低于设定阈值时通知，补货后重新提醒' });
+  expect(notificationEventSummary(['stock_low'])).toBe('库存告急');
+  // legacyChannel 是保存过旧版统一交易事件编码的渠道摘要。
+  const legacyChannel = { id: 'legacy-stock', ...createForm({ event_types: ['delivery_result'] }) } as NotificationChannel;
+  expect(normalizeNotificationForm(legacyChannel, {}).event_types).not.toContain('stock_low');
+  expect(normalizeNotificationEventTypes(['stock_low'])).toEqual(['stock_low']);
 });

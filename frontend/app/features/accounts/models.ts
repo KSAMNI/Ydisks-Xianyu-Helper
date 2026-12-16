@@ -142,6 +142,8 @@ export type NotificationEventType =
   | 'token_renewal'
   | 'delivery_result'
   | 'manual_intervention_required'
+  /** 卡密组剩余可用库存低于阈值时的库存告急事件，与旧版交易结果分类相互独立。 */
+  | 'stock_low'
   | 'system_error';
 
 /** 由当前 feature adapter 归一后的 NotificationChannel UI 模型；不直接暴露 HTTP DTO。 */

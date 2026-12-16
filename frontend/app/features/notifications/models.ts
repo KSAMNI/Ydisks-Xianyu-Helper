@@ -56,6 +56,8 @@ export type NotificationEventType =
   | 'automation_auto_rate'
   | 'manual_delivery_result'
   | 'manual_intervention_required'
+  /** 卡密组剩余可用库存低于阈值时的库存告急事件，独立于旧版交易结果分类。 */
+  | 'stock_low'
   | 'system_error';
 
 /** automationNotificationEventTypes 是四类自动化任务使用的独立通知开关编码。 */
